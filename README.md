@@ -49,6 +49,8 @@ Pull requests and `main` only run the analyzer and tests. Builds happen when a v
 git tag v1.0.0 && git push origin v1.0.0
 ```
 
+Or create the tag while publishing a release on the GitHub *Releases* page: the files are added to it when the build ends.
+
 *Run workflow* on the release action builds both apps without publishing them.
 
 Android installs an update only if it is signed with the same key as before. Make one key, once, and keep a backup of the file and its password somewhere safe:

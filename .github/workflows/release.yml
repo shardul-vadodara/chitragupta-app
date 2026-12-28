@@ -79,5 +79,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with: { merge-multiple: true }
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes chitragupta-android.apk chitragupta-windows.zip
-        env: { GH_TOKEN: '${{ github.token }}' }
+      # The release is already there when its tag was made on the Releases page.
+      - run: |
+          files="chitragupta-android.apk chitragupta-windows.zip"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" $files --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes $files
+          fi
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
