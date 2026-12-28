@@ -1,0 +1,258 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'core/note.dart';
+import 'data/store.dart';
+import 'services/audio.dart';
+import 'services/clipper.dart';
+import 'services/native.dart';
+import 'services/reminders.dart';
+import 'services/settings.dart';
+import 'ui/composer.dart';
+import 'ui/file_sheet.dart';
+import 'ui/habit_page.dart';
+import 'ui/habits_page.dart';
+import 'ui/media.dart';
+import 'ui/note_page.dart';
+import 'ui/scope.dart';
+import 'ui/search_page.dart';
+import 'ui/settings_page.dart';
+import 'ui/stream_page.dart';
+import 'ui/theme.dart';
+import 'ui/threads_page.dart';
+import 'ui/today_page.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final settings = await Settings.load();
+  final notifier = PlatformNotifier();
+  final store = Store(settings: settings, notifier: notifier, clipper: Clipper(tempDir: (await getTemporaryDirectory()).path));
+  if (settings.vault case final root?) unawaited(store.open(root));
+  runApp(ChitraguptaApp(store: store, player: PlayerModel(), recorder: RecorderModel(notifier)));
+}
+
+class ChitraguptaApp extends StatefulWidget {
+  const ChitraguptaApp({super.key, required this.store, required this.player, required this.recorder});
+  final Store store;
+  final PlayerModel player;
+  final RecorderModel recorder;
+  @override
+  State<ChitraguptaApp> createState() => _ChitraguptaAppState();
+}
+
+class _ChitraguptaAppState extends State<ChitraguptaApp> {
+  final _nav = GlobalKey<NavigatorState>();
+
+  @override
+  Widget build(BuildContext context) => AppScope(
+        store: widget.store,
+        player: widget.player,
+        recorder: widget.recorder,
+        child: MaterialApp(
+          title: 'Chitragupta',
+          debugShowCheckedModeBanner: false,
+          navigatorKey: _nav,
+          theme: appTheme(Brightness.light),
+          darkTheme: appTheme(Brightness.dark),
+          themeMode: widget.store.settings.themeMode,
+          home: Home(onTheme: () => setState(() {})),
+        ),
+      );
+}
+
+class Home extends StatefulWidget {
+  const Home({super.key, required this.onTheme});
+  final VoidCallback onTheme;
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> with WidgetsBindingObserver {
+  int _tab = 0;
+  final _capture = ValueNotifier<Capture?>(null);
+  late final Store _store = context.readStore;
+  bool _taking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    Native.onShared(_takeShares);
+    _store.notifier.onOpen = _openFrom;
+    _store.addListener(_whenLoaded);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _whenLoaded());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _store.removeListener(_whenLoaded);
+    _capture.dispose();
+    super.dispose();
+  }
+
+  bool _first = true;
+
+  /// A share or a tapped reminder can arrive before the vault has been read.
+  Future<void> _whenLoaded() async {
+    if (!_first || !_store.loaded || _store.error != null) return;
+    _first = false;
+    await _takeShares();
+    await _takeLostPhotos();
+    unawaited(_store.resumeWaiting());
+    try {
+      if (await _store.notifier.launchedFrom() case final payload?) _openFrom(payload);
+    } catch (e) {
+      debugPrint('Launch: $e');
+    }
+  }
+
+  /// Android may close the app while its camera is open. The photo is then
+  /// waiting here on the next start.
+  Future<void> _takeLostPhotos() async {
+    if (!isPhone) return;
+    try {
+      final files = (await ImagePicker().retrieveLostData()).files ?? const [];
+      if (files.isEmpty || !mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute<List<Note>>(builder: (_) => MediaPreviewPage(paths: [for (final f in files) f.path])));
+    } catch (e) {
+      debugPrint('Lost photos: $e');
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || _store.vault == null) return;
+    // Obsidian or a sync may have changed files while we were away.
+    unawaited(_store.refresh().then((_) => _store.resumeWaiting()));
+  }
+
+  void _openFrom(String payload) {
+    if (!mounted) return;
+    final stem = payload.split(':').skip(1).join(':');
+    if (payload.startsWith('note:')) {
+      if (_store.byStem(stem) case final n?) openNote(context, n);
+    } else if (_store.habits.where((h) => h.stem == stem).firstOrNull case final h?) {
+      openHabit(context, h);
+    }
+  }
+
+  /// Text and links go straight to the Inbox; photos, videos and files stop
+  /// for a caption first.
+  Future<void> _takeShares() async {
+    if (_taking || !_store.loaded || _store.error != null) return; // taken once the vault is ready
+    _taking = true;
+    try {
+      for (var shares = await Native.takeShares(); shares.isNotEmpty; shares = await Native.takeShares()) {
+        for (final s in shares) {
+          if (!mounted) return;
+          if (s.failed > 0) context.say(s.failed == 1 ? 'One shared file could not be read' : '${s.failed} shared files could not be read');
+          List<Note>? made;
+          final voice = s.paths.isNotEmpty && s.paths.every((f) => mediaExtensions.contains(Store.extensionOf(f)) && !isVideo(f));
+          if (s.paths.isEmpty) {
+            if (s.text.trim().isEmpty) continue;
+            final n = await attempt(context, 'Saving what you shared', () => _store.addText(s.text, subject: s.subject));
+            made = n == null ? null : [n];
+          } else if (voice) {
+            made = await attempt(context, 'Saving what you shared', () => _store.addMedia(s.paths, caption: s.text));
+          } else {
+            made = await Navigator.of(context).push<List<Note>>(MaterialPageRoute(builder: (_) => MediaPreviewPage(paths: s.paths, caption: s.text)));
+          }
+          if (made == null || !mounted) continue;
+          final stems = [for (final n in made) n.stem];
+          setState(() => _tab = 1);
+          context.say('Saved to Inbox', action: 'File', onAction: () => fileNotes(context, [for (final x in stems) ?_store.byStem(x)]));
+        }
+      }
+    } on PlatformException catch (e) {
+      debugPrint('Shares: $e');
+    } finally {
+      _taking = false;
+    }
+  }
+
+  void _start(Capture what) {
+    setState(() => _tab = 1);
+    _capture.value = what;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.store;
+    if (store.vault == null) return const WelcomePage();
+    if (!store.loaded) return const Scaffold(body: Center(child: CircularProgressIndicator(semanticsLabel: 'Reading your notes')));
+    if (store.error != null) {
+      return Scaffold(
+        body: EmptyState(
+          icon: Icons.folder_off_outlined,
+          title: 'Your vault could not be opened',
+          hint: store.error!,
+          action: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+            FilledButton(onPressed: store.refresh, child: const Text('Try again')),
+            OutlinedButton(onPressed: () => chooseVault(context), child: const Text('Choose folder')),
+          ]),
+        ),
+      );
+    }
+    final waiting = store.toFile;
+    final actions = [
+      IconButton(tooltip: 'Search', icon: const Icon(Icons.search), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SearchPage()))),
+      IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(onTheme: widget.onTheme)))),
+    ];
+    final pages = [
+      TodayPage(actions: actions, capture: _start, openInboxTab: () => setState(() => _tab = 1), openHabitsTab: () => setState(() => _tab = 3)),
+      StreamPage(
+          title: const Text('Inbox'),
+          pick: (s) => s.inbox,
+          filing: true,
+          actions: actions,
+          start: _capture,
+          empty: const EmptyState(icon: Icons.inbox_outlined, title: 'Inbox is clear', hint: 'Speak, write or share something. File it when you have a moment.')),
+      ThreadsPage(actions: actions),
+      HabitsPage(actions: actions),
+    ];
+    const tabs = [
+      (Icons.wb_sunny_outlined, Icons.wb_sunny, 'Today'),
+      (Icons.inbox_outlined, Icons.inbox, 'Inbox'),
+      (Icons.forum_outlined, Icons.forum, 'Threads'),
+      (Icons.spa_outlined, Icons.spa, 'Habits'),
+    ];
+    Widget icon(int i, {bool on = false}) => Badge(isLabelVisible: i == 1 && waiting > 0, label: Text('$waiting', semanticsLabel: '$waiting to file'), child: Icon(on ? tabs[i].$2 : tabs[i].$1));
+    final body = IndexedStack(index: _tab, children: [for (final (i, p) in pages.indexed) TickerMode(enabled: i == _tab, child: p)]);
+    final page = context.wide
+        ? Scaffold(
+            body: Row(children: [
+              NavigationRail(
+                  labelType: NavigationRailLabelType.all,
+                  selectedIndex: _tab,
+                  onDestinationSelected: (i) => setState(() => _tab = i),
+                  destinations: [for (var i = 0; i < 4; i++) NavigationRailDestination(icon: icon(i), selectedIcon: icon(i, on: true), label: Text(tabs[i].$3))]),
+              Expanded(child: body),
+            ]),
+          )
+        : Scaffold(
+            body: body,
+            bottomNavigationBar: NavigationBar(
+                selectedIndex: _tab,
+                onDestinationSelected: (i) => setState(() => _tab = i),
+                destinations: [for (var i = 0; i < 4; i++) NavigationDestination(icon: icon(i), selectedIcon: icon(i, on: true), label: tabs[i].$3)]),
+          );
+    void go(int i) => setState(() => _tab = i);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () => _start(Capture.text),
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true): () => _start(Capture.voice),
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SearchPage())),
+        const SingleActivator(LogicalKeyboardKey.digit1, control: true): () => go(0),
+        const SingleActivator(LogicalKeyboardKey.digit2, control: true): () => go(1),
+        const SingleActivator(LogicalKeyboardKey.digit3, control: true): () => go(2),
+        const SingleActivator(LogicalKeyboardKey.digit4, control: true): () => go(3),
+      },
+      child: Focus(autofocus: true, child: page),
+    );
+  }
+}

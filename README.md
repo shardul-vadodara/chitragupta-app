@@ -1,0 +1,76 @@
+# Chitragupta
+
+Speak it, write it, share it. A second brain for Android and Windows that keeps everything as plain Markdown, audio and pictures in a folder you own. It works beside Obsidian, or without it. No account, no server.
+
+- **Capture**: voice notes, written notes, photos and videos with captions, and anything shared from WhatsApp, a browser or another app. All of it lands in the Inbox.
+- **Links**: YouTube links get their title, channel and picture. Articles are clipped as Markdown with their pictures.
+- **Transcripts**: recordings are transcribed by [Sarvam](https://www.sarvam.ai) with your own API key.
+- **File**: give notes a project, people, an event, tags or a reminder, one at a time or many together.
+- **Converse**: each project, person and event is a thread. Swipe a note to reply to it, or choose several and reply to them all.
+- **Today**: the day's tasks, what is due, and your habits.
+- **Habits**: tick, count or avoid, with streaks and a month view. Write about any day, past days too, with photos or a recording.
+
+## Install
+
+Get the latest build from **Releases**.
+
+- **Android** (8 or newer): open the APK. For automatic updates, add this repository's address to [Obtainium](https://github.com/ImranR98/Obtainium). The app asks for "All files access" because your vault is an ordinary folder that other apps use too.
+- **Windows**: unzip anywhere and run `chitragupta.exe`. Windows may warn that the app is unsigned: choose *More info*, then *Run anyway*.
+
+On first run, choose your vault. Notes are kept in its `Chitragupta` folder; one that is already there is used as it is.
+
+## What leaves your device
+
+- Recordings go to Sarvam only if you add a key. You can switch off automatic transcription, or mark a note *Never transcribe*.
+- Saving a link fetches that page and its pictures.
+
+Nothing else is sent. There are no analytics. The API key is stored encrypted on the device and never in the vault.
+
+## Files
+
+A note is a `.md` file: YAML frontmatter, then `## Context` (or `## Note`), `## Tasks` and `## Transcript`. A recording sits beside its note under the same name. Habits are one file each. Edit anything in Obsidian: properties and headings that the app does not know are left alone.
+
+## Build
+
+Flutter 3.50.4.
+
+```bash
+flutter pub get
+flutter test
+flutter build apk --release
+flutter build windows --release
+```
+
+## Release
+
+Pull requests and `main` only run the analyzer and tests. Builds happen when a version tag is pushed:
+
+```bash
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+*Run workflow* on the release action builds both apps without publishing them.
+
+Android installs an update only if it is signed with the same key as before. Make one key, once, and keep a backup of the file and its password somewhere safe:
+
+```bash
+keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias chitragupta -keyalg RSA -keysize 4096 -validity 20000 -dname "CN=Chitragupta"
+```
+
+Add two repository secrets under *Settings → Secrets and variables → Actions*: `SIGNING_KEYSTORE`, the file in base64, and `SIGNING_PASSWORD`. To get the base64 on Windows, in PowerShell:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\release.jks")) | Set-Clipboard
+```
+
+or on Linux:
+
+```bash
+base64 -w0 release.jks
+```
+
+Never commit the key.
+
+## Licence
+
+[GPL-3.0-or-later](LICENSE). Use it, change it and share it; a version you distribute must stay open under the same terms.

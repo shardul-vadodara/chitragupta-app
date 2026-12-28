@@ -1,0 +1,500 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/dates.dart';
+import '../core/habit.dart';
+import '../core/links.dart';
+import '../core/note.dart';
+import '../core/reminder_plan.dart';
+import '../core/tasks.dart';
+import '../core/threads.dart';
+import '../services/clipper.dart';
+import '../services/native.dart';
+import '../services/reminders.dart';
+import '../services/sarvam.dart';
+import '../services/settings.dart';
+import 'vault.dart';
+
+String bundleTitle(DateTime day) => 'Day plan · ${day.day} ${months[day.month - 1]} ${day.year}';
+
+/// What the app knows, and everything it can do to the vault. The screens
+/// read from here and call it; none of them touch files.
+class Store extends ChangeNotifier {
+  Store({required this.settings, required this.notifier, required this.clipper, Sarvam Function(Settings)? sarvam})
+      : _sarvam = sarvam ?? ((s) => Sarvam(apiKey: s.sarvamKey, language: s.language));
+
+  final Settings settings;
+  final Notifier notifier;
+  final Clipper clipper;
+  final Sarvam Function(Settings) _sarvam;
+
+  Vault? vault;
+  bool loaded = false;
+  String? error;
+  List<Habit> habits = [];
+
+  var _files = <String, FileEntry>{};
+  var _started = <ThreadId, DateTime>{};
+  var _pins = <String>{};
+  var _closed = <String>{};
+
+  /// What is happening to a note in the background, by stem; an error stays
+  /// until it is tried again.
+  final work = <String, ({String text, bool failed})>{};
+
+  // --- Derived, worked out once per change ---
+
+  List<Note>? _notes;
+  List<Thread>? _threads;
+  Map<String, Note>? _byStem;
+  Map<String, List<Note>>? _replies;
+  List<String>? _tags;
+
+  /// Every note, newest first, archived ones included.
+  List<Note> get allNotes => _notes ??= [for (final f in _files.values) ?f.note]..sort((a, b) {
+      final c = b.created.compareTo(a.created);
+      return c != 0 ? c : b.stem.compareTo(a.stem);
+    });
+  Iterable<Note> get notes => allNotes.where((n) => !n.archived);
+  List<Note> get inbox => notes.where((n) => n.isInbox).toList();
+  List<Thread> get threads => _threads ??= buildThreads(notes, started: _started, pins: _pins, closed: _closed);
+  Note? byStem(String stem) => (_byStem ??= {for (final n in allNotes.reversed) n.stem.toLowerCase(): n})[stem.toLowerCase()];
+
+  /// Notes that refer to [n], oldest first.
+  List<Note> repliesTo(Note n) {
+    if (_replies == null) {
+      _replies = {};
+      for (final x in notes) {
+        for (final r in x.refs) {
+          (_replies![r.toLowerCase()] ??= []).insert(0, x);
+        }
+      }
+    }
+    return _replies![n.stem.toLowerCase()] ?? const [];
+  }
+
+  /// Every tag in the vault, most used first.
+  List<String> get tags {
+    if (_tags != null) return _tags!;
+    final count = <String, int>{};
+    for (final f in _files.values) {
+      for (final t in f.tags) {
+        count[t] = (count[t] ?? 0) + 1;
+      }
+    }
+    return _tags = count.keys.toList()
+      ..sort((a, b) {
+        final c = count[b]!.compareTo(count[a]!);
+        return c != 0 ? c : a.toLowerCase().compareTo(b.toLowerCase());
+      });
+  }
+
+  Thread threadOf(ThreadId id) => threads.where((t) => t.id == id).firstOrNull ?? Thread(id, []);
+
+  void _changed() {
+    _notes = _threads = _tags = null;
+    _byStem = null;
+    _replies = null;
+    notifyListeners();
+    _remind();
+  }
+
+  Timer? _remindSoon;
+  void _remind() {
+    _remindSoon?.cancel();
+    _remindSoon = Timer(const Duration(milliseconds: 400), () => notifier.sync(pendingReminders(notes, habits, DateTime.now())));
+  }
+
+  @override
+  void dispose() {
+    _remindSoon?.cancel();
+    super.dispose();
+  }
+
+  // Changes to the vault run one after another, so two never cross.
+  Future<void> _queue = Future.value();
+  Future<T> _inTurn<T>(Future<T> Function() f) {
+    final r = _queue.then((_) => f());
+    _queue = r.then((_) {}, onError: (_) {});
+    return r;
+  }
+
+  // --- Loading ---
+
+  Future<void> open(String root) async {
+    settings.vault = root;
+    vault = Vault(root);
+    _files = {};
+    loaded = false;
+    notifyListeners();
+    await refresh();
+  }
+
+  Future<void> close() async {
+    settings.vault = null;
+    vault = null;
+    loaded = false;
+    _files = {};
+    habits = [];
+    _changed();
+  }
+
+  /// Picks up what changed on disk since last time.
+  Future<void> refresh() => _inTurn(() async {
+        final v = vault;
+        if (v == null) return;
+        try {
+          if (!await Directory(v.root).exists()) throw FileSystemException('The folder is not there', v.root);
+          final files = await v.scan(_files);
+          final list = await v.loadHabits();
+          _started = await v.loadStarted();
+          _pins = await v.loadKeys('pinned.json');
+          _closed = await v.loadKeys('closed.json');
+          _files = files;
+          habits = _sortHabits(list);
+          error = null;
+        } on FileSystemException catch (e) {
+          error = '${e.message}${e.path == null ? '' : ': ${e.path}'}';
+        }
+        loaded = true;
+        _changed();
+      });
+
+  static List<Habit> _sortHabits(List<Habit> h) => h
+    ..sort((a, b) {
+      final c = (a.order ?? 1 << 20).compareTo(b.order ?? 1 << 20);
+      if (c != 0) return c;
+      final t = (a.remind ?? 1 << 20).compareTo(b.remind ?? 1 << 20);
+      return t != 0 ? t : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+
+  void _put(Note n) => _files[n.path] = FileEntry('', n, {...n.tags, ...inlineTags(n.body)});
+
+  // --- Capturing ---
+
+  Future<Note> _create(NoteType type,
+      {DateTime? at, String? media, List<String> attachments = const [], List<ThreadId> to = const [], List<String> refs = const [], required void Function(Note) fill}) {
+    return _inTurn(() async {
+      final n = await vault!.create(
+          type: type,
+          at: at ?? DateTime.now(),
+          media: media,
+          attachments: attachments,
+          fill: (n) {
+            fileNote(n, to);
+            n.refs = refs;
+            fill(n);
+          });
+      _put(n);
+      _changed();
+      return n;
+    });
+  }
+
+  /// Text becomes a note; text holding a link also gets that page clipped.
+  Future<Note> addText(String text, {String subject = '', List<ThreadId> to = const [], List<String> refs = const []}) async {
+    final body = text.trim(), url = firstUrl(body);
+    final n = await _create(url == null ? NoteType.text : NoteType.clip, to: to, refs: refs, fill: (n) {
+      n.body = body;
+      n.tags = inlineTags(body.replaceAll(RegExp(r'https?://\S+'), '')).toList();
+      if (url != null) {
+        n.source = '$url';
+        n.site = Clipper.siteName(url);
+        n.title = subject.trim();
+      }
+    });
+    if (url != null) unawaited(clip(n));
+    return n;
+  }
+
+  Future<Note> addVoice(String path, {Duration? length, String caption = '', List<ThreadId> to = const [], List<String> refs = const []}) async {
+    length ??= await Native.duration(path);
+    final n = await _create(NoteType.voice, media: path, to: to, refs: refs, fill: (n) {
+      n.duration = length;
+      n.body = caption.trim();
+    });
+    if (settings.autoTranscribe && settings.sarvamKey.isNotEmpty) unawaited(transcribe(n));
+    return n;
+  }
+
+  Future<Note> addVideo(String path, {String caption = '', List<ThreadId> to = const [], List<String> refs = const []}) async {
+    final length = await Native.duration(path);
+    return _create(NoteType.video, media: path, to: to, refs: refs, fill: (n) {
+      n.duration = length;
+      n.body = caption.trim();
+      n.tags = inlineTags(caption).toList();
+    });
+  }
+
+  /// Pictures or documents, with a caption.
+  Future<Note> addFiles(List<String> paths, {String caption = '', List<ThreadId> to = const [], List<String> refs = const []}) => _create(
+      paths.every((f) => imageExtensions.contains(extensionOf(f))) ? NoteType.photo : NoteType.document,
+      attachments: paths,
+      to: to,
+      refs: refs,
+      fill: (n) {
+        n.body = caption.trim();
+        n.tags = inlineTags(caption).toList();
+      });
+
+  static String extensionOf(String path) => path.contains('.') ? path.split('.').last.toLowerCase() : '';
+
+  /// Files of any mix, as WhatsApp sends them: pictures together in one note,
+  /// each video and recording in its own. The caption goes on the first.
+  Future<List<Note>> addMedia(List<String> paths, {String caption = '', List<ThreadId> to = const [], List<String> refs = const []}) async {
+    final images = <String>[], videos = <String>[], audio = <String>[], files = <String>[];
+    for (final f in paths) {
+      final e = extensionOf(f);
+      (imageExtensions.contains(e) ? images : videoExtensions.contains(e) ? videos : mediaExtensions.contains(e) ? audio : files).add(f);
+    }
+    final out = <Note>[];
+    String once() => out.isEmpty ? caption : '';
+    if (images.isNotEmpty) out.add(await addFiles(images, caption: once(), to: to, refs: refs));
+    for (final v in videos) {
+      out.add(await addVideo(v, caption: once(), to: to, refs: refs));
+    }
+    for (final a in audio) {
+      out.add(await addVoice(a, caption: once(), to: to, refs: refs));
+    }
+    if (files.isNotEmpty) out.add(await addFiles(files, caption: once(), to: to, refs: refs));
+    return out;
+  }
+
+  /// How many notes wait to be filed. Today's tasks are not counted: they sit
+  /// in the Inbox while the day lasts, and need nothing done.
+  int get toFile {
+    final today = bundle(DateTime.now())?.stem;
+    return inbox.where((n) => n.stem != today).length;
+  }
+
+  /// Today's bundle, or [day]'s: one checklist a day, shared with the older app.
+  Note? bundle(DateTime day) {
+    final title = bundleTitle(day);
+    return notes.where((n) => n.type == NoteType.todo && n.title == title).firstOrNull;
+  }
+
+  Future<void> addTasks(DateTime day, List<String> texts) async {
+    if (texts.isEmpty) return;
+    final existing = bundle(day);
+    if (existing != null) {
+      await update(existing, (n) => n.tasks = [...n.tasks, for (final t in texts) Task(t)]);
+      return;
+    }
+    final now = DateTime.now();
+    await _create(NoteType.todo, at: DateTime(day.year, day.month, day.day, now.hour, now.minute, now.second), fill: (n) {
+      n.title = bundleTitle(day);
+      n.tasks = [for (final t in texts) Task(t)];
+    });
+  }
+
+  /// Checklist of its own, in a thread.
+  Future<Note> addChecklist(String title, List<String> texts, {List<ThreadId> to = const [], List<String> refs = const []}) =>
+      _create(NoteType.todo, to: to, refs: refs, fill: (n) {
+        n.title = title.trim();
+        n.tasks = [for (final t in texts) Task(t)];
+      });
+
+  /// Unfinished tasks of earlier bundles, newest first, back to a fortnight.
+  List<(Note, Task)> leftOver(DateTime today) => [
+        for (var i = 1; i <= 14; i++)
+          if (bundle(addDays(today, -i)) case final b?)
+            for (final t in b.tasks)
+              if (!t.done && t.due == null) (b, t),
+      ];
+
+  /// Moves what is left over into today's bundle. Added before removed: if it
+  /// stops half way a task may show twice, but none is lost.
+  Future<void> carryOver(DateTime today) async {
+    final left = leftOver(today);
+    await addTasks(today, [for (final (_, t) in left) t.text]);
+    for (final b in {for (final (b, _) in left) b}) {
+      final gone = {for (final (x, t) in left) if (x == b) t.text};
+      await update(b, (n) => n.tasks = [...n.tasks.where((t) => t.done || t.due != null || !gone.contains(t.text))]);
+    }
+  }
+
+  // --- Changing ---
+
+  Future<Note> update(Note n, void Function(Note) change) => _inTurn(() async {
+        final fresh = await vault!.update(n, change);
+        _put(fresh);
+        _changed();
+        return fresh;
+      });
+
+  Future<void> updateAll(Iterable<Note> list, void Function(Note) change) async {
+    for (final n in list.toList()) {
+      await update(n, change);
+    }
+  }
+
+  /// Sets one task, found by its text in case the file changed meanwhile.
+  Future<void> updateTask(Note n, Task task, void Function(Task) change) => update(n, (x) {
+        final t = x.tasks.where((t) => t.id == task.id).firstOrNull ?? x.tasks.where((t) => t.text == task.text).firstOrNull;
+        if (t != null) change(t);
+      });
+
+  Future<void> archive(Iterable<Note> list, {bool on = true}) async {
+    for (final n in list.toList()) {
+      await _inTurn(() async {
+        final moved = on ? await vault!.archive(n) : await vault!.unarchive(n);
+        _files.remove(n.path);
+        _put(moved);
+        _changed();
+      });
+    }
+  }
+
+  /// Moves notes to the vault's trash; the result undoes it.
+  Future<Future<void> Function()> trash(Iterable<Note> list) async {
+    final moves = <(String, String)>[], gone = list.toList();
+    for (final n in gone) {
+      await _inTurn(() async {
+        moves.addAll(await vault!.trash(n));
+        _files.remove(n.path);
+        _changed();
+      });
+    }
+    return () => _inTurn(() async {
+          await vault!.restore(moves);
+          gone.forEach(_put);
+          _changed();
+        });
+  }
+
+  Future<void> attach(Note n, List<String> files) => _inTurn(() async {
+        final names = await vault!.attachTo(n, files);
+        _put(await vault!.update(n, (x) => x.body = [x.body.trim(), for (final f in names) Vault.embed(f)].where((s) => s.isNotEmpty).join('\n\n')));
+        _changed();
+      });
+
+  // --- Threads ---
+
+  Future<void> startThread(ThreadId id) => _inTurn(() async {
+        await vault!.addStarted(id);
+        _started[id] = DateTime.now();
+        _changed();
+      });
+
+  Future<void> pin(ThreadId id, bool on) => _inTurn(() async {
+        _pins = await vault!.setKey('pinned.json', id.key, on);
+        _changed();
+      });
+
+  /// Marks a project finished: it stays, below the ones still going.
+  Future<void> finish(ThreadId id, bool on) => _inTurn(() async {
+        _closed = await vault!.setKey('closed.json', id.key, on);
+        _changed();
+      });
+
+  // --- Background work ---
+
+  void _work(Note n, String? text, {bool failed = false}) {
+    text == null ? work.remove(n.stem) : work[n.stem] = (text: text, failed: failed);
+    notifyListeners();
+  }
+
+  /// Reads the page a clip points at into the note. The link itself is
+  /// already saved, so nothing is lost if this fails.
+  Future<void> clip(Note n) async {
+    final url = Uri.tryParse(n.source ?? '');
+    if (url == null || work[n.stem]?.failed == false) return;
+    _work(n, 'Reading the page…');
+    var made = <String>[];
+    try {
+      final c = await clipper.clip(url);
+      made = c.images;
+      if (c.title.isEmpty && c.markdown.isEmpty) {
+        _work(n, 'No preview available. The link is saved', failed: true);
+        return;
+      }
+      await _inTurn(() async {
+        final now = byStem(n.stem) ?? n;
+        final names = await vault!.attachTo(now, c.images);
+        final text = c.markdown.replaceAllMapped(RegExp(r'⟦img:(\d+)⟧'), (m) => Vault.embed(names[int.parse(m[1]!)]));
+        _put(await vault!.update(now, (x) {
+          if (x.title.isEmpty || x.title == x.source) x.title = c.title;
+          if (c.site.isNotEmpty) x.site = c.site;
+          if (c.author.isNotEmpty) x.author = c.author;
+          // What was written with the link stays above the page; a bare
+          // link need not be repeated, as it is kept as the source.
+          final said = x.body.trim() == '$url' || x.body.trim() == x.source ? '' : x.body.trim();
+          x.body = [said, text].where((s) => s.isNotEmpty).join('\n\n');
+        }));
+        _changed();
+      });
+      _work(n, null);
+    } catch (e) {
+      debugPrint('Clip: $e');
+      _work(n, 'The page could not be read. The link is saved', failed: true);
+    } finally {
+      for (final f in made) {
+        unawaited(File(f).delete().then((_) {}, onError: (_) {}));
+      }
+    }
+  }
+
+  Future<void> transcribe(Note n) async {
+    if (n.mediaPath == null || n.excludeFromAi || work[n.stem]?.failed == false) return;
+    settings.waiting = settings.waiting..add(n.stem);
+    _work(n, 'Transcribing…');
+    try {
+      final text = await _sarvam(settings).transcribe(File(n.mediaPath!), length: n.duration);
+      if (text.isEmpty) {
+        _work(n, 'No speech was heard', failed: true);
+      } else {
+        // By now it may have been filed, archived or edited.
+        await update(byStem(n.stem) ?? n, (x) => x.transcript = text);
+        _work(n, null);
+      }
+      settings.waiting = settings.waiting..remove(n.stem);
+    } catch (e) {
+      debugPrint('Transcribe: $e');
+      _work(n, e is TranscribeException ? e.message : 'Could not transcribe. Try again', failed: true);
+    }
+  }
+
+  /// Tries again what was left waiting by a lost connection or a closed app.
+  Future<void> resumeWaiting() async {
+    if (!settings.autoTranscribe || settings.sarvamKey.isEmpty) return;
+    for (final stem in settings.waiting) {
+      final n = byStem(stem);
+      if (n == null || n.transcript.isNotEmpty) {
+        settings.waiting = settings.waiting..remove(stem);
+      } else if (work[stem] == null) {
+        await transcribe(n);
+        if (work[stem]?.failed ?? false) return; // likely the same reason for the rest
+      }
+    }
+  }
+
+  // --- Habits ---
+
+  Future<void> addHabit(Habit h) => _inTurn(() async {
+        h.order ??= habits.fold<int>(-1, (m, x) => (x.order ?? -1) > m ? x.order! : m) + 1;
+        habits = _sortHabits([...habits, await vault!.addHabit(h)]);
+        _changed();
+      });
+
+  Future<void> updateHabit(Habit h, void Function(Habit) change) => _inTurn(() async {
+        final fresh = await vault!.updateHabit(h.stem!, change);
+        habits = _sortHabits([for (final x in habits) x.stem == h.stem ? fresh : x]);
+        _changed();
+      });
+
+  Future<Future<void> Function()> trashHabit(Habit h) => _inTurn(() async {
+        final move = await vault!.trashHabit(h.stem!);
+        habits = [...habits.where((x) => x.stem != h.stem)];
+        _changed();
+        return () => _inTurn(() async {
+              await vault!.restore([move]);
+              habits = _sortHabits([...habits, h]);
+              _changed();
+            });
+      });
+
+  UnmodifiableMapView<ThreadId, DateTime> get started => UnmodifiableMapView(_started);
+}

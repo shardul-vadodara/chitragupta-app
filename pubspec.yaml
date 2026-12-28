@@ -1,0 +1,38 @@
+name: chitragupta
+description: Voice, text and shared notes, tasks and habits, kept as Markdown in a folder you own.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.4
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.14.0
+  cupertino_icons: ^1.0.8
+  record: ^7.2.0
+  audioplayers: ^6.8.1
+  file_picker: ^13.6.3
+  image_picker: ^1.2.4
+  video_player: ^2.14.1
+  permission_handler: ^13.1.1
+  shared_preferences: ^2.5.6
+  path: ^1.9.1
+  path_provider: ^2.1.7
+  yaml: ^3.1.4
+  html: ^0.15.8
+  http: ^1.7.0
+  flutter_secure_storage: ^11.2.0
+  flutter_local_notifications: ^23.2.0
+  timezone: ^0.11.2
+  url_launcher: ^6.3.3
+  share_plus: ^13.3.1
+  flutter_markdown_plus: ^2.0.2
+  desktop_drop: ^0.8.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true

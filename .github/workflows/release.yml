@@ -1,0 +1,83 @@
+# Builds the Android and Windows apps and publishes them together. Runs only
+# when asked: push a tag such as v1.2.0, or use "Run workflow" to try the
+# builds without publishing.
+name: release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  FLUTTER: 3.50.4
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with: { channel: stable, flutter-version: '${{ env.FLUTTER }}', cache: true }
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+      - id: v
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v=${GITHUB_REF_NAME#v}; else v=0.0.$GITHUB_RUN_NUMBER; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with: { channel: stable, flutter-version: '${{ env.FLUTTER }}', cache: true }
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+          PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            # Signed with a throwaway key, a release could never be updated.
+            if [ "$GITHUB_REF_TYPE" = tag ]; then echo "::error::Add the SIGNING_KEYSTORE and SIGNING_PASSWORD secrets first (see README)"; exit 1; fi
+            exit 0
+          fi
+          printf %s "$KEYSTORE" | base64 -d > android/release.jks
+          printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=chitragupta\nkeyPassword=%s\n' "$PASSWORD" "$PASSWORD" > android/key.properties
+      - run: flutter build apk --release --target-platform android-arm64 --build-name=${{ needs.test.outputs.version }} --build-number=${{ github.run_number }}
+      - run: mv build/app/outputs/flutter-apk/app-release.apk chitragupta-android.apk
+      - uses: actions/upload-artifact@v7
+        with: { name: android, path: chitragupta-android.apk, retention-days: 3 }
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with: { channel: stable, flutter-version: '${{ env.FLUTTER }}', cache: true }
+      - run: flutter build windows --release --build-name=${{ needs.test.outputs.version }} --build-number=${{ github.run_number }}
+      - run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath chitragupta-windows.zip
+        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        with: { name: windows, path: chitragupta-windows.zip, retention-days: 3 }
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes chitragupta-android.apk chitragupta-windows.zip
+        env: { GH_TOKEN: '${{ github.token }}' }

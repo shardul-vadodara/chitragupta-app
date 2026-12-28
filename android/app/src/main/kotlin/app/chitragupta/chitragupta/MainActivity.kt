@@ -1,0 +1,137 @@
+package app.chitragupta.chitragupta
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.concurrent.Executors
+
+/** The few things Flutter plugins do not cover: shares coming in, opening a file, and video stills. */
+class MainActivity : FlutterActivity() {
+    private var channel: MethodChannel? = null
+    private val shares = mutableListOf<Map<String, Any>>() // waiting for Dart to take them
+    private val worker = Executors.newSingleThreadExecutor()
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "chitragupta/native").apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "takeShares" -> {
+                        result.success(ArrayList(shares))
+                        shares.clear()
+                    }
+                    "open" -> result.success(open(call.arguments as String))
+                    "mediaInfo" -> {
+                        val path = call.argument<String>("path")!!
+                        val still = call.argument<String>("still")
+                        worker.execute {
+                            val info = mediaInfo(path, still)
+                            runOnUiThread { result.success(info) }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Not after a rotation or a restart from recents: that share was already taken.
+        val replayed = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !replayed) receive(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+    }
+
+    override fun onDestroy() {
+        worker.shutdown()
+        super.onDestroy()
+    }
+
+    private fun receive(intent: Intent) {
+        val uris = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE ->
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> return
+        }
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
+        val mime = intent.type
+        // The permission to read a shared file ends with this activity, so copy it now.
+        worker.execute {
+            val dir = File(cacheDir, "shared/${System.currentTimeMillis()}").apply { mkdirs() }
+            val files = uris.mapIndexedNotNull { i, uri -> copy(uri, mime, File(dir, "$i")) }
+            runOnUiThread {
+                if (files.isNotEmpty() || text.isNotBlank()) {
+                    shares.add(mapOf("text" to text, "subject" to subject, "paths" to files, "failed" to uris.size - files.size))
+                    channel?.invokeMethod("shared", null)
+                }
+            }
+        }
+    }
+
+    private fun copy(uri: Uri, mime: String?, dir: File): String? = try {
+        // Only what another app hands over; never a path into this app's own files.
+        require(uri.scheme == "content" && uri.authority?.startsWith(packageName) != true)
+        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty().substringAfterLast('/')
+        var ext = name.substringAfterLast('.', "").lowercase()
+        if (ext.isEmpty() || ext.length > 5) {
+            ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(contentResolver.getType(uri) ?: mime) ?: "bin"
+        }
+        val stem = name.substringBeforeLast('.').replace(Regex("""[\\/:*?"<>|\[\]#^\u0000-\u001f]"""), " ").trim().take(80).ifEmpty { "Shared file" }
+        dir.mkdirs()
+        val out = File(dir, "$stem.$ext")
+        contentResolver.openInputStream(uri)!!.use { from -> out.outputStream().use { from.copyTo(it) } }
+        out.path
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun mediaInfo(path: String, still: String?): Map<String, Any?> {
+        val r = MediaMetadataRetriever()
+        return try {
+            r.setDataSource(path)
+            val ms = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            var made: String? = null
+            if (still != null) {
+                r.getFrameAtTime(0)?.let { frame ->
+                    val scale = minOf(1f, 720f / maxOf(frame.width, frame.height))
+                    val small = Bitmap.createScaledBitmap(frame, (frame.width * scale).toInt().coerceAtLeast(1), (frame.height * scale).toInt().coerceAtLeast(1), true)
+                    File(still).apply { parentFile?.mkdirs() }.outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+                    made = still
+                }
+            }
+            mapOf("ms" to ms, "still" to made)
+        } catch (e: Exception) {
+            emptyMap()
+        } finally {
+            r.release()
+        }
+    }
+
+    private fun open(path: String): Boolean = try {
+        val file = File(path)
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        true
+    } catch (e: Exception) {
+        false
+    }
+}
