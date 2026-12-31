@@ -1,9 +1,13 @@
 package app.chitragupta.chitragupta
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
@@ -17,6 +21,17 @@ import java.util.concurrent.Executors
 
 /** The few things Flutter plugins do not cover: shares coming in, opening a file, and video stills. */
 class MainActivity : FlutterActivity() {
+    companion object {
+        /** The channel of the running app, for the recording service. */
+        var live: MethodChannel? = null
+            private set
+        private const val CAPTURE = "app.chitragupta.CAPTURE"
+
+        /** Opens the app ready to write, take a photo or allow the microphone. */
+        fun capture(context: Context, what: String): Intent = Intent(context, MainActivity::class.java)
+            .setAction(CAPTURE).putExtra("what", what).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
     private var channel: MethodChannel? = null
     private val shares = mutableListOf<Map<String, Any>>() // waiting for Dart to take them
     private val worker = Executors.newSingleThreadExecutor()
@@ -30,6 +45,21 @@ class MainActivity : FlutterActivity() {
                         result.success(ArrayList(shares))
                         shares.clear()
                     }
+                    "takeRecordings" -> Recordings.whenIdle { Recordings.list(applicationContext) { result.success(it) } }
+                    "filed" -> {
+                        Recordings.filed(this@MainActivity, call.arguments as String)
+                        result.success(null)
+                    }
+                    "claimMicrophone" -> {
+                        val free = RecordingService.since == 0L
+                        if (free) Recordings.inApp = true
+                        result.success(free)
+                    }
+                    "releaseMicrophone" -> {
+                        Recordings.inApp = false
+                        result.success(null)
+                    }
+                    "addWidget" -> result.success(addWidget())
                     "open" -> result.success(open(call.arguments as String))
                     "mediaInfo" -> {
                         val path = call.argument<String>("path")!!
@@ -43,6 +73,21 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        live = channel
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        if (live === channel) {
+            live = null
+            Recordings.inApp = false
+        }
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun addWidget(): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        val manager = AppWidgetManager.getInstance(this)
+        return manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(ComponentName(this, CaptureWidget::class.java), null, null)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,6 +108,14 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun receive(intent: Intent) {
+        if (intent.action == CAPTURE) {
+            val what = intent.getStringExtra("what").orEmpty()
+            if (what.isNotEmpty()) {
+                shares.add(mapOf("action" to what))
+                channel?.invokeMethod("shared", null)
+            }
+            return
+        }
         val uris = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
             Intent.ACTION_SEND_MULTIPLE ->

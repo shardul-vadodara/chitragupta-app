@@ -4,6 +4,7 @@ Speak it, write it, share it. A second brain for Android and Windows that keeps 
 
 - **Capture**: voice notes, written notes, photos and videos with captions, and anything shared from WhatsApp, a browser or another app. All of it lands in the Inbox.
 - **Links**: YouTube links get their title, channel and picture. Articles are clipped as Markdown with their pictures.
+- **Quick capture** (Android): a home-screen widget and a Quick Settings tile record without opening the app, even with the screen locked. Add the widget from Settings.
 - **Transcripts**: recordings are transcribed by [Sarvam](https://www.sarvam.ai) with your own API key.
 - **File**: give notes a project, people, an event, tags or a reminder, one at a time or many together.
 - **Converse**: each project, person and event is a thread. Swipe a note to reply to it, or choose several and reply to them all.

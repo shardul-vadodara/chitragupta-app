@@ -61,7 +61,12 @@ class _ComposerState extends State<Composer> {
     widget.start!.value = null;
     switch (what) {
       case Capture.text:
-        _focus.requestFocus();
+        // Next frame: until this tab is on screen it cannot take the keyboard.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          // Already focused, with the keyboard put away: focus alone would not bring it back.
+          if (_focus.hasFocus) SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+          _focus.requestFocus();
+        });
       case Capture.voice:
         _record();
       case Capture.photo:

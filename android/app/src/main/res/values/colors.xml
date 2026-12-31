@@ -1,3 +1,9 @@
 <resources>
     <color name="ink">#17494D</color>
+    <color name="widget_back">#F4F6F4</color>
+    <color name="widget_main">#17494D</color>
+    <color name="widget_on_main">#FFFFFF</color>
+    <color name="widget_soft">#D7EBE6</color>
+    <color name="widget_on_soft">#0F3336</color>
+    <color name="widget_live">#B3261E</color>
 </resources>

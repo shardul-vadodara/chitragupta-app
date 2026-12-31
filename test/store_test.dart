@@ -5,6 +5,7 @@ import 'package:chitragupta/core/dates.dart';
 import 'package:chitragupta/core/habit.dart';
 import 'package:chitragupta/core/note.dart';
 import 'package:chitragupta/core/threads.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
@@ -153,6 +154,29 @@ void main() {
     await h.store.refresh();
     final x = h.store.habits.single;
     expect((x.log.single, x.entries[day]!.text, x.entries[day]!.mood), (day, 'Steady\n## not a section', 5));
+    h.end();
+  });
+
+  test('widget recordings are filed once, dated when spoken, and kept if saving fails', () async {
+    final h = await Harness.start();
+    final f = h.file('1.m4a'), at = DateTime(2026, 5, 6, 7, 8, 9);
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(const MethodChannel('chitragupta/native'), (c) async {
+      if (c.method == 'filed') File(c.arguments as String).deleteSync();
+      if (c.method != 'takeRecordings') return null;
+      return [if (f.existsSync()) {'path': f.path, 'at': at.millisecondsSinceEpoch, 'ms': 4000}];
+    });
+    addTearDown(() => m.setMockMethodCallHandler(const MethodChannel('chitragupta/native'), null));
+    final home = h.store.vault!;
+    h.store.vault = null;
+    await expectLater(h.store.takeRecordings(), throwsA(anything));
+    expect(f.existsSync(), isTrue);
+    h.store.vault = home;
+    await Future.wait([h.store.takeRecordings(), h.store.takeRecordings()]);
+    final n = h.store.inbox.single;
+    expect((n.type, n.created, n.duration), (NoteType.voice, at, const Duration(seconds: 4)));
+    expect(File(n.mediaPath!).existsSync(), isTrue);
+    expect(f.existsSync(), isFalse);
     h.end();
   });
 

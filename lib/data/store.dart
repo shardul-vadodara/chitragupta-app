@@ -210,14 +210,41 @@ class Store extends ChangeNotifier {
     return n;
   }
 
-  Future<Note> addVoice(String path, {Duration? length, String caption = '', List<ThreadId> to = const [], List<String> refs = const []}) async {
+  Future<Note> addVoice(String path, {Duration? length, DateTime? at, String caption = '', List<ThreadId> to = const [], List<String> refs = const []}) async {
     length ??= await Native.duration(path);
-    final n = await _create(NoteType.voice, media: path, to: to, refs: refs, fill: (n) {
+    final n = await _create(NoteType.voice, at: at, media: path, to: to, refs: refs, fill: (n) {
       n.duration = length;
       n.body = caption.trim();
     });
     if (settings.autoTranscribe && settings.sarvamKey.isNotEmpty) unawaited(transcribe(n));
     return n;
+  }
+
+  /// Files what the widget recorded. Each waiting copy goes only once its note
+  /// is in the vault; one that fails stays for the next time.
+  Future<List<Note>> takeRecordings() {
+    // One at a time: opening the app asks from more than one place.
+    final mine = _recordings.then((_) => _takeRecordings());
+    _recordings = mine.then((_) {}, onError: (_) {});
+    return mine;
+  }
+
+  Future<void> _recordings = Future.value();
+
+  Future<List<Note>> _takeRecordings() async {
+    final out = <Note>[];
+    for (final r in await Native.takeRecordings()) {
+      out.add(await addVoice(r.path, length: r.length, at: r.at));
+      await Native.filed(r.path);
+    }
+    return out;
+  }
+
+  /// Resolves when nothing is being transcribed or clipped any more.
+  Future<void> settled() async {
+    while (work.values.any((w) => !w.failed)) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
   }
 
   Future<Note> addVideo(String path, {String caption = '', List<ThreadId> to = const [], List<String> refs = const []}) async {

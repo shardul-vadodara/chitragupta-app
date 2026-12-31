@@ -11,12 +11,18 @@ import 'package:url_launcher/url_launcher.dart';
 bool get isPhone => defaultTargetPlatform == TargetPlatform.android;
 
 class Share {
-  Share({this.text = '', this.subject = '', this.paths = const [], this.failed = 0});
+  Share({this.text = '', this.subject = '', this.paths = const [], this.failed = 0, this.action});
   final String text;
   final String subject;
   final List<String> paths;
   final int failed;
+
+  /// Not a share but a tap on the widget: `write`, `photo` or `microphone`.
+  final String? action;
 }
+
+/// Made from the widget or the tile, while the app was closed.
+typedef QuickRecording = ({String path, DateTime at, Duration? length});
 
 /// The Kotlin side is MainActivity.kt; the desktop has none and falls back.
 class Native {
@@ -31,9 +37,41 @@ class Native {
     final list = await _channel.invokeListMethod<Map>('takeShares') ?? [];
     return [
       for (final m in list)
-        Share(text: '${m['text']}', subject: '${m['subject']}', paths: [...(m['paths'] as List).cast<String>()], failed: m['failed'] as int),
+        if (m['action'] case final String a)
+          Share(action: a)
+        else
+          Share(text: '${m['text']}', subject: '${m['subject']}', paths: [...(m['paths'] as List).cast<String>()], failed: m['failed'] as int),
     ];
   }
+
+  /// Waits while they are being filed without the app, so none is filed twice.
+  static Future<List<QuickRecording>> takeRecordings() async {
+    if (!isPhone) return [];
+    final list = await _channel.invokeListMethod<Map>('takeRecordings') ?? [];
+    return [
+      for (final m in list)
+        (
+          path: '${m['path']}',
+          at: m['at'] == null ? DateTime.now() : DateTime.fromMillisecondsSinceEpoch(m['at'] as int),
+          length: m['ms'] == null ? null : Duration(milliseconds: m['ms'] as int),
+        ),
+    ];
+  }
+
+  /// The recording is in the vault: the waiting copy can go.
+  static Future<void> filed(String path) => _channel.invokeMethod('filed', path);
+
+  /// No more to file, so the background engine may end.
+  static Future<void> filingDone() => _channel.invokeMethod('done');
+
+  /// False while the widget is recording.
+  static Future<bool> claimMicrophone() async => !isPhone || (await _channel.invokeMethod<bool>('claimMicrophone') ?? true);
+  static Future<void> releaseMicrophone() async {
+    if (isPhone) await _channel.invokeMethod('releaseMicrophone');
+  }
+
+  /// Asks the launcher to place the widget. False where it cannot.
+  static Future<bool> addWidget() async => await _channel.invokeMethod<bool>('addWidget') ?? false;
 
   static Future<bool> openFile(String path) async =>
       isPhone ? await _channel.invokeMethod<bool>('open', path) ?? false : launchUrl(Uri.file(path));

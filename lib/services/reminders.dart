@@ -16,6 +16,21 @@ abstract class Notifier {
   Future<String?> launchedFrom();
 }
 
+/// For the moments when Dart runs without the app: it has not read the vault,
+/// so it must not touch the reminders already set.
+class SilentNotifier extends Notifier {
+  @override
+  Future<bool> askPermission() async => false;
+  @override
+  Future<void> sync(List<PendingReminder> wanted) async {}
+  @override
+  Future<void> showRecording() async {}
+  @override
+  Future<void> hideRecording() async {}
+  @override
+  Future<String?> launchedFrom() async => null;
+}
+
 class PlatformNotifier extends Notifier {
   final _plugin = FlutterLocalNotificationsPlugin();
   Future<void>? _ready;

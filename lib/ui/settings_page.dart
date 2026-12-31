@@ -116,6 +116,17 @@ class _SettingsPageState extends State<SettingsPage> {
           child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
             heading('Vault'),
             ListTile(leading: const Icon(Icons.folder_outlined), title: Text(s.vault ?? 'Not chosen'), subtitle: const Text('Notes are in its Chitragupta folder'), trailing: const Icon(Icons.chevron_right), onTap: () => chooseVault(context)),
+            if (isPhone) ...[
+              heading('Quick capture'),
+              ListTile(
+                  leading: const Icon(Icons.widgets_outlined),
+                  title: const Text('Add the home-screen widget'),
+                  subtitle: const Text('Record without opening the app. There is also a “Record note” tile: edit Quick Settings to add it'),
+                  onTap: () async {
+                    final ok = await attempt(context, 'Adding the widget', Native.addWidget);
+                    if (ok == false && context.mounted) context.say('Hold an empty spot on the home screen, choose Widgets, then Chitragupta');
+                  }),
+            ],
             heading('Transcription'),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),

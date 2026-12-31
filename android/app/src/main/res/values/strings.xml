@@ -1,0 +1,16 @@
+<resources>
+    <string name="widget">Quick note</string>
+    <string name="widget_about">Record a voice note without opening the app, write one, or take a photo</string>
+    <string name="tile">Record note</string>
+    <string name="tile_stop">Stop</string>
+    <string name="speak">Speak</string>
+    <string name="write">Write a note</string>
+    <string name="photo">Take a photo</string>
+    <string name="recording">Recording a voice note</string>
+    <string name="recording_channel">Recording</string>
+    <string name="recording_stop">Stop and save</string>
+    <string name="recording_saving">Saving to Inbox</string>
+    <string name="recording_saved">Saved to Inbox</string>
+    <string name="recording_later">Recording kept. Open Chitragupta to save it to your vault</string>
+    <string name="recording_failed">Recording could not start. Open Chitragupta and try there</string>
+</resources>

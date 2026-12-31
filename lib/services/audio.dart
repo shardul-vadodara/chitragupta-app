@@ -30,6 +30,7 @@ class RecorderModel extends ChangeNotifier {
     final rec = _rec ??= AudioRecorder();
     try {
       if (!await rec.hasPermission()) return 'Allow the microphone to record voice notes';
+      if (!await Native.claimMicrophone()) return 'Stop the widget’s recording first';
       final dir = await getTemporaryDirectory();
       final base = p.join(dir.path, 'rec_${DateTime.now().millisecondsSinceEpoch}');
       if (isPhone) {
@@ -92,6 +93,7 @@ class RecorderModel extends ChangeNotifier {
 
   Future<void> _hide() async {
     try {
+      await Native.releaseMicrophone();
       if (isPhone) await _notifier.hideRecording();
     } catch (_) {}
   }

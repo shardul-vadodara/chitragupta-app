@@ -4,9 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'core/note.dart';
 import 'data/store.dart';
+import 'data/vault.dart';
 import 'services/audio.dart';
 import 'services/clipper.dart';
 import 'services/native.dart';
@@ -33,6 +35,27 @@ Future<void> main() async {
   final store = Store(settings: settings, notifier: notifier, clipper: Clipper(tempDir: (await getTemporaryDirectory()).path));
   if (settings.vault case final root?) unawaited(store.open(root));
   runApp(ChitraguptaApp(store: store, player: PlayerModel(), recorder: RecorderModel(notifier)));
+}
+
+/// Run by RecordingService.kt without a screen: puts what the widget recorded
+/// into the vault and transcribes it.
+@pragma('vm:entry-point')
+Future<void> fileRecordings() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    final settings = await Settings.load();
+    if (settings.vault case final root?) {
+      final store = Store(settings: settings, notifier: SilentNotifier(), clipper: Clipper(tempDir: (await getTemporaryDirectory()).path))..vault = Vault(root);
+      // Another may be recorded while the last is being transcribed.
+      while ((await store.takeRecordings()).isNotEmpty) {
+        await store.settled();
+      }
+    }
+  } catch (e) {
+    debugPrint('Filing: $e'); // still waiting, and taken when the app opens
+  } finally {
+    await Native.filingDone();
+  }
 }
 
 class ChitraguptaApp extends StatefulWidget {
@@ -81,7 +104,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    Native.onShared(_takeShares);
+    Native.onShared(() async {
+      await _takeShares();
+      await _takeRecordings();
+    });
     _store.notifier.onOpen = _openFrom;
     _store.addListener(_whenLoaded);
     WidgetsBinding.instance.addPostFrameCallback((_) => _whenLoaded());
@@ -103,12 +129,37 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     _first = false;
     await _takeShares();
     await _takeLostPhotos();
+    await _takeRecordings();
     unawaited(_store.resumeWaiting());
     try {
       if (await _store.notifier.launchedFrom() case final payload?) _openFrom(payload);
     } catch (e) {
       debugPrint('Launch: $e');
     }
+  }
+
+  /// What the widget recorded and could not file by itself.
+  Future<void> _takeRecordings() async {
+    if (!_store.loaded || _store.error != null) return;
+    try {
+      final made = await _store.takeRecordings();
+      if (made.isEmpty || !mounted) return;
+      context.say(made.length == 1 ? 'Recording saved to Inbox' : '${made.length} recordings saved to Inbox');
+    } catch (e) {
+      if (mounted) context.say('A recording from the widget is not saved yet: $e');
+    }
+  }
+
+  /// A button on the widget.
+  Future<void> _widget(String what) async {
+    if (what == 'microphone') {
+      final ok = await Permission.microphone.request().isGranted;
+      await _store.notifier.askPermission();
+      if (mounted) context.say(ok ? 'Ready. The widget can record now' : 'Allow the microphone to record voice notes');
+      return;
+    }
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    _start(what == 'photo' ? Capture.photo : Capture.text);
   }
 
   /// Android may close the app while its camera is open. The photo is then
@@ -128,7 +179,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || _store.vault == null) return;
     // Obsidian or a sync may have changed files while we were away.
-    unawaited(_store.refresh().then((_) => _store.resumeWaiting()));
+    unawaited(_store.refresh().then((_) => _takeRecordings()).then((_) => _store.resumeWaiting()));
   }
 
   void _openFrom(String payload) {
@@ -150,6 +201,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       for (var shares = await Native.takeShares(); shares.isNotEmpty; shares = await Native.takeShares()) {
         for (final s in shares) {
           if (!mounted) return;
+          if (s.action case final what?) {
+            await _widget(what);
+            continue;
+          }
           if (s.failed > 0) context.say(s.failed == 1 ? 'One shared file could not be read' : '${s.failed} shared files could not be read');
           List<Note>? made;
           final voice = s.paths.isNotEmpty && s.paths.every((f) => mediaExtensions.contains(Store.extensionOf(f)) && !isVideo(f));

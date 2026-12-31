@@ -91,7 +91,7 @@ void main() {
   // No phone underneath: nothing shared, no thumbnails, no players.
   setUp(() {
     final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    m.setMockMethodCallHandler(const MethodChannel('chitragupta/native'), (c) async => c.method == 'takeShares' ? <Object?>[] : null);
+    m.setMockMethodCallHandler(const MethodChannel('chitragupta/native'), (c) async => c.method.startsWith('take') ? <Object?>[] : null);
     for (final n in ['xyz.luan/audioplayers', 'xyz.luan/audioplayers.global', 'com.llfbandit.record/messages']) {
       m.setMockMethodCallHandler(MethodChannel(n), (_) async => null);
     }
@@ -178,6 +178,29 @@ void main() {
     await settle(t);
     expect(find.byTooltip('Remove reference'), findsOneWidget);
     expect(find.text('Swipe me'), findsNWidgets(2));
+  });
+
+  testWidgets('the widget’s Write opens the Inbox ready to type', (t) async {
+    var sent = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('chitragupta/native'), (c) async {
+      if (c.method == 'takeRecordings') return <Object?>[];
+      if (c.method != 'takeShares' || sent) return c.method == 'takeShares' ? <Object?>[] : null;
+      sent = true;
+      return [
+        {'action': 'write'}
+      ];
+    });
+    await open(t);
+    expect(find.text('Note or link'), findsOneWidget);
+    expect(t.testTextInput.isVisible, isTrue);
+
+    // Again, with the keyboard put away but the field still focused.
+    t.testTextInput.hide();
+    sent = false;
+    await t.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'chitragupta/native', const StandardMethodCodec().encodeMethodCall(const MethodCall('shared')), (_) {});
+    await settle(t);
+    expect(t.testTextInput.isVisible, isTrue);
   });
 
   testWidgets('today: add tasks and tick one', (t) async {
