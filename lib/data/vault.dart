@@ -9,6 +9,7 @@ import '../core/filter.dart';
 import '../core/habit.dart';
 import '../core/links.dart';
 import '../core/note.dart';
+import '../core/template.dart';
 import '../core/threads.dart';
 
 /// What was read from one Markdown file, and when it last changed.
@@ -28,6 +29,8 @@ class Vault {
 
   String get home => p.join(root, 'Chitragupta');
   String get habitsDir => p.join(home, 'Habits');
+  /// Obsidian's usual place, and our own for a vault that has none.
+  List<String> get templateDirs => [p.join(root, 'Templates'), p.join(home, 'Templates')];
   String get habitMediaDir => p.join(habitsDir, 'media');
 
   // --- Scanning ---
@@ -45,7 +48,7 @@ class Vault {
 
   static (Map<String, FileEntry>, List<String>) _scan(String root, Map<String, String> stamps) {
     final changed = <String, FileEntry>{};
-    final alive = <String>[];
+    final alive = <String>[], templates = {for (final d in Vault(root).templateDirs) p.normalize(d)};
     void walk(Directory dir) {
       final List<FileSystemEntity> all;
       try {
@@ -58,7 +61,7 @@ class Vault {
         final name = p.basename(e.path);
         if (name.startsWith('.')) continue;
         if (e is Directory) {
-          walk(e);
+          if (!templates.contains(p.normalize(e.path))) walk(e);
         } else if (e is File && name.endsWith('.md')) {
           try {
             final stem = p.basenameWithoutExtension(name);
@@ -276,6 +279,30 @@ class Vault {
     }
     return moves;
   }
+
+  // --- Templates ---
+
+  Future<List<Template>> templates() async {
+    final out = <Template>[];
+    for (final dir in templateDirs) {
+      if (!await Directory(dir).exists()) continue;
+      await for (final e in Directory(dir).list(recursive: true, followLinks: false)) {
+        final name = p.basename(e.path);
+        if (e is! File || !name.endsWith('.md') || name.startsWith('.')) continue;
+        out.add(Template(p.basenameWithoutExtension(name), e.path, utf8.decode(await e.readAsBytes(), allowMalformed: true)));
+      }
+    }
+    return out..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  }
+
+  Future<void> addTemplate(String name, String text) async {
+    final dir = await Directory(templateDirs.first).exists() ? templateDirs.first : templateDirs.last;
+    final path = p.join(dir, '${cleanName(name)}.md');
+    if (await File(path).exists()) throw FileSystemException('A template of this name is already there', path);
+    await _writeText(path, text);
+  }
+
+  Future<void> trashTemplate(Template t) => _moveFile(t.path, p.join(root, '.trash', '${DateTime.now().microsecondsSinceEpoch} ${p.basename(t.path)}'));
 
   /// Leaves a copy of the note in `.trash`, before much of it is replaced.
   Future<void> keepCopy(Note n) async {

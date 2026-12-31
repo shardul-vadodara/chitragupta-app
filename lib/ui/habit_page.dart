@@ -7,10 +7,12 @@ import 'package:path/path.dart' as p;
 import '../core/dates.dart';
 import '../core/habit.dart';
 import '../services/native.dart';
+import 'calendar_page.dart';
 import 'habit_form.dart';
 import 'habits_page.dart';
 import 'media.dart';
 import 'note_card.dart';
+import 'paste.dart';
 import 'scope.dart';
 import 'theme.dart';
 
@@ -128,10 +130,8 @@ class HabitMonth extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors, now = DateTime.now(), first = weekStart(month);
-    final weeks = ((month.weekday - 1 + DateTime(month.year, month.month + 1, 0).day) / 7).ceil();
+    final c = context.colors, now = DateTime.now();
     Widget cell(DateTime d) {
-      if (d.month != month.month) return const SizedBox(height: 46);
       final s = habit.stateOn(d, now), noted = habit.entries.containsKey(d);
       final (bg, fg, icon) = dayLook(s, c);
       return Semantics(
@@ -161,11 +161,7 @@ class HabitMonth extends StatelessWidget {
       );
     }
 
-    return Column(children: [
-      Row(children: [for (final w in weekdayNames) Expanded(child: Text(w, textAlign: TextAlign.center, style: context.text.labelSmall?.copyWith(color: c.onSurfaceVariant)))]),
-      const SizedBox(height: 4),
-      for (var w = 0; w < weeks; w++) Row(children: [for (var i = 0; i < 7; i++) Expanded(child: cell(addDays(first, w * 7 + i)))]),
-    ]);
+    return MonthGrid(month: month, cell: cell);
   }
 }
 
@@ -313,19 +309,24 @@ class _HabitDaySheetState extends State<HabitDaySheet> {
                 ),
             ]),
             const SizedBox(height: 14),
-            TextField(
+            MediaPaste(
+              onPaste: (f) => setState(() => _new.addAll(f)),
+              builder: (_, menu, keyboard) => TextField(
                 controller: _text,
+                contextMenuBuilder: menu,
+                contentInsertionConfiguration: keyboard,
                 minLines: 3,
                 maxLines: 8,
                 onChanged: (_) => setState(() {}),
                 textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(hintText: 'What happened?', filled: true, fillColor: c.surfaceContainerLowest, border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)))),
+            ),
             for (final m in _media) HabitMedia(name: m, onRemove: () => setState(() => _media.remove(m))),
             for (final f in _new)
               ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: isImage(f) ? SizedBox.square(dimension: 44, child: PhotoGrid.photo(context, f, width: 120)) : const Icon(Icons.mic_none),
-                  title: Text(isImage(f) ? 'Photo' : 'Recording'),
+                  leading: isImage(f) ? SizedBox.square(dimension: 44, child: PhotoGrid.photo(context, f, width: 120)) : Icon(['m4a', 'wav', 'opus'].contains(f.split('.').last) ? Icons.mic_none : Icons.insert_drive_file_outlined),
+                  title: Text(isImage(f) ? 'Photo' : ['m4a', 'wav', 'opus'].contains(f.split('.').last) ? 'Recording' : p.basename(f), overflow: TextOverflow.ellipsis),
                   trailing: IconButton(tooltip: 'Remove', icon: const Icon(Icons.close), onPressed: () => setState(() => _new.remove(f)))),
             const SizedBox(height: 10),
             Row(children: [

@@ -17,8 +17,10 @@ import 'file_sheet.dart';
 import 'media.dart';
 import 'mentions.dart';
 import 'note_card.dart';
+import 'paste.dart';
 import 'scope.dart';
 import 'stream_page.dart';
+import 'template_sheet.dart';
 import 'threads_page.dart';
 import 'when_sheet.dart';
 
@@ -148,6 +150,11 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
     _taskFocus.requestFocus();
   }
 
+  Future<void> _attach(List<String> files) async {
+    await _save(); // so that the words typed so far stay above the picture
+    if (mounted) await attempt(context, 'Attaching', () => _store.attach(_note!, files));
+  }
+
   Future<void> _remind() async {
     final w = await askWhen(context, current: _note?.reminder);
     if (w == null || !mounted) return;
@@ -214,6 +221,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
               if (n.type == NoteType.clip && isPhone) const PopupMenuItem(value: 'open', child: Text('Open and clip')),
               const PopupMenuItem(value: 'attach', child: Text('Attach files')),
               const PopupMenuItem(value: 'share', child: Text('Share')),
+              const PopupMenuItem(value: 'template', child: Text('Save as template')),
               if (n.hasMedia) CheckedPopupMenuItem(value: 'private', checked: n.excludeFromAi, child: const Text('Never transcribe')),
               PopupMenuItem(value: 'archive', child: Text(n.archived ? 'Restore from archive' : 'Archive')),
               const PopupMenuItem(value: 'delete', child: Text('Delete')),
@@ -236,6 +244,8 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
                   if (f != null && f.isNotEmpty && context.mounted) await attempt(context, 'Attaching', () => store.attach(now, f));
                 case 'share':
                   await attempt(context, 'Sharing', () => shareNotes(store, [now]));
+                case 'template':
+                  await saveAsTemplate(context, now);
                 case 'private':
                   await attempt(context, 'Saving', () => store.update(now, (x) => x.excludeFromAi = !n.excludeFromAi));
                 case 'archive':
@@ -295,13 +305,18 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
               if (images.isNotEmpty) PhotoGrid(paths: images),
               if (images.isNotEmpty) const SizedBox(height: 8),
               for (final f in body.files) FileTile(note: n, name: f),
-              TextField(
+              MediaPaste(
+                onPaste: _attach,
+                builder: (_, menu, keyboard) => TextField(
                   controller: _body,
+                  contextMenuBuilder: menu,
+                  contentInsertionConfiguration: keyboard,
                   maxLines: null,
                   minLines: 3,
                   style: context.text.bodyLarge,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: bare(images.isNotEmpty && plain ? 'Caption' : 'Write something')),
+              ),
               LinkChips(text: body.text),
             ],
             if (n.tasks.isNotEmpty) heading('Tasks'),

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/dates.dart';
 import '../core/note.dart';
 import '../core/tasks.dart';
+import 'calendar_page.dart';
 import 'composer.dart';
 import 'habits_page.dart';
 import 'note_page.dart';
@@ -52,7 +53,21 @@ class TodayPage extends StatelessWidget {
         toolbarHeight: 68,
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Today', style: context.text.headlineSmall),
-          Text('${weekdayNames[now.weekday - 1]}, ${now.day} ${months[now.month - 1]}', style: context.text.bodyMedium?.copyWith(color: c.onSurfaceVariant)),
+          Tooltip(
+            message: 'Open the calendar',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => openCalendar(context),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(child: Text('${weekdayNames[now.weekday - 1]}, ${now.day} ${months[now.month - 1]}', style: context.text.bodyMedium?.copyWith(color: c.primary), overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 6),
+                  Icon(Icons.calendar_month_outlined, size: 18, color: c.primary),
+                ]),
+              ),
+            ),
+          ),
         ]),
         actions: actions,
       ),

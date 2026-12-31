@@ -1,16 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/dates.dart';
 import '../core/note.dart';
 import '../core/tasks.dart';
+import '../core/template.dart';
 import '../core/threads.dart';
 import '../services/native.dart';
 import 'media.dart';
 import 'mentions.dart';
 import 'note_card.dart';
+import 'note_page.dart';
+import 'paste.dart';
 import 'scope.dart';
 import 'search_page.dart';
+import 'template_sheet.dart';
 import 'theme.dart';
 
 /// Ways to start a note from somewhere else in the app.
@@ -39,6 +45,7 @@ class _ComposerState extends State<Composer> {
   void initState() {
     super.initState();
     widget.start?.addListener(_started);
+    if (!isPhone) HardwareKeyboard.instance.addHandler(_anywhere);
     if (widget.start?.value != null) WidgetsBinding.instance.addPostFrameCallback((_) => _started());
   }
 
@@ -51,6 +58,7 @@ class _ComposerState extends State<Composer> {
   @override
   void dispose() {
     widget.start?.removeListener(_started);
+    if (!isPhone) HardwareKeyboard.instance.removeHandler(_anywhere);
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -82,6 +90,25 @@ class _ComposerState extends State<Composer> {
     }
     if (!MentionHints.takeFirst(context, _text)) _send();
     return KeyEventResult.handled;
+  }
+
+  /// Ctrl+V with no text field in use pastes a picture here all the same.
+  bool _anywhere(KeyEvent e) {
+    final k = HardwareKeyboard.instance;
+    if (e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.keyV || !(k.isControlPressed || k.isMetaPressed) || k.isShiftPressed || k.isAltPressed) return false;
+    if (!mounted || !TickerMode.valuesOf(context).enabled || ModalRoute.of(context)?.isCurrent == false) return false;
+    if (FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null) return false;
+    Native.hasPasted().then((v) => v && mounted ? pasteMedia(context, _preview) : null);
+    return true;
+  }
+
+  Future<void> _template() async {
+    final t = await showSheet<Template>(context, (_) => const TemplateSheet());
+    if (t == null || !mounted) return;
+    final n = await attempt(context, 'Starting the note', () => context.readStore.addFromTemplate(t, to: widget.to, refs: widget.refs));
+    if (n == null || !mounted) return;
+    _sent();
+    openNote(context, n);
   }
 
   void _sent() {
@@ -162,8 +189,11 @@ class _ComposerState extends State<Composer> {
     _focus.requestFocus();
   }
 
-  void _more() {
+  Future<void> _more() async {
     _focus.unfocus();
+    final copied = await Native.hasPasted();
+    if (!mounted) return;
+    unawaited(
     showSheet<void>(
       context,
       (c) => SafeArea(
@@ -173,8 +203,10 @@ class _ComposerState extends State<Composer> {
             for (final (icon, title, hint, go) in [
               if (isPhone) (Icons.photo_camera_outlined, 'Take a photo', null, _camera),
               if (isPhone) (Icons.videocam_outlined, 'Record a video', null, _video),
+              if (copied) (Icons.content_paste, 'Paste', 'The photo or file you copied', () => pasteMedia(context, _preview)),
               (Icons.photo_library_outlined, 'Photos, videos and files', 'Add a caption before saving', _files),
               (Icons.checklist, 'Checklist', 'Several tasks at once', _checklist),
+              (Icons.copy_all_outlined, 'Template', 'Start from a note you use often', _template),
               (Icons.reply_all, 'Refer to past notes', 'Choose one or more to answer', _reference),
               (Icons.alternate_email, 'Mention', 'Or type @ while writing', _mention),
             ])
@@ -189,7 +221,7 @@ class _ComposerState extends State<Composer> {
           ]),
         ),
       ),
-    );
+    ));
   }
 
   @override
@@ -220,8 +252,12 @@ class _ComposerState extends State<Composer> {
                   : Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
                       IconButton(tooltip: 'Attach or add', icon: const Icon(Icons.add_circle_outline), onPressed: _more),
                       Expanded(
-                        child: TextField(
+                        child: MediaPaste(
+                          onPaste: _preview,
+                          builder: (_, menu, keyboard) => TextField(
                           controller: _text,
+                          contextMenuBuilder: menu,
+                          contentInsertionConfiguration: keyboard,
                           focusNode: _focus,
                           minLines: 1,
                           maxLines: 6,
@@ -236,6 +272,7 @@ class _ComposerState extends State<Composer> {
                             contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
                           ),
+                        ),
                         ),
                       ),
                       if (isPhone) IconButton(tooltip: 'Take a photo', icon: const Icon(Icons.photo_camera_outlined), onPressed: _camera),

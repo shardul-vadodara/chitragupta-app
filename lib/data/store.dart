@@ -11,6 +11,7 @@ import '../core/links.dart';
 import '../core/note.dart';
 import '../core/reminder_plan.dart';
 import '../core/tasks.dart';
+import '../core/template.dart';
 import '../core/threads.dart';
 import '../services/clipper.dart';
 import '../services/native.dart';
@@ -248,6 +249,10 @@ class Store extends ChangeNotifier {
     if (url != null) unawaited(clip(n));
     return n;
   }
+
+  /// A note begun from [t]. Outside a thread, it goes where the template says.
+  Future<Note> addFromTemplate(Template t, {List<ThreadId> to = const [], List<String> refs = const []}) =>
+      _create(NoteType.text, to: to.isEmpty ? t.threads : to, refs: refs, fill: t.fill);
 
   Future<Note> addVoice(String path, {Duration? length, DateTime? at, String caption = '', List<ThreadId> to = const [], List<String> refs = const []}) async {
     length ??= await Native.duration(path);

@@ -5,6 +5,7 @@ import 'package:chitragupta/core/dates.dart';
 import 'package:chitragupta/core/filter.dart';
 import 'package:chitragupta/core/habit.dart';
 import 'package:chitragupta/core/note.dart';
+import 'package:chitragupta/core/template.dart';
 import 'package:chitragupta/core/threads.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -197,6 +198,34 @@ void main() {
     await h.store.archive([h.store.byStem(b.stem)!]);
     expect(h.store.mentionsOf(ravi), isEmpty);
     h.end();
+  });
+
+  test('templates: read from both folders, never taken for notes, trashed not lost', () async {
+    final h = await Harness.start(seed: (d) {
+      File('${d.path}/Templates/Work/Meeting.md')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('---\ntype: text\ntitle: "Meeting {{date:D MMM}}"\ntags: [work]\nproject: "[[Garden]]"\n---\nWith:\n\n## Agenda\n- [ ] Send notes\n- [x] Book room ⏰ {{date}} 18:00\n');
+    });
+    addTearDown(h.end);
+    expect(h.store.notes, isEmpty);
+    final t = (await h.store.vault!.templates()).single;
+    final n = await h.store.addFromTemplate(t);
+    expect(n.title, 'Meeting ${n.created.day} ${months[n.created.month - 1]}');
+    expect([n.project, n.tags, n.bodyParts.text], ['Garden', ['work'], 'With:\n\n### Agenda']);
+    expect([for (final x in n.tasks) (x.text, x.done, x.due?.hour)], [('Send notes', false, null), ('Book room', false, 18)]);
+    final here = await h.store.addFromTemplate(t, to: [ThreadId(ThreadKind.person, 'Asha')]);
+    expect([here.people, here.isInbox || here.project == null], [['Asha'], true]);
+
+    await h.store.vault!.addTemplate('Again', Template.of(n));
+    await expectLater(h.store.vault!.addTemplate('Again', 'x'), throwsA(isA<FileSystemException>()));
+    await h.store.refresh();
+    expect(h.store.notes, hasLength(2));
+    final again = (await h.store.vault!.templates()).first;
+    final m = await h.store.addFromTemplate(again);
+    expect([m.project, m.tags, m.bodyParts.text, m.tasks.length], [n.project, n.tags, n.bodyParts.text, 2]);
+    await h.store.vault!.trashTemplate(again);
+    expect(await h.store.vault!.templates(), hasLength(1));
+    expect(Directory('${h.dir.path}/.trash').listSync().single.path, endsWith('Again.md'));
   });
 
   test('views persist, are renamed and removed; unknown entries stay', () async {

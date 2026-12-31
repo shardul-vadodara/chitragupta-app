@@ -6,6 +6,7 @@ import 'package:chitragupta/core/links.dart';
 import 'package:chitragupta/core/note.dart';
 import 'package:chitragupta/core/reminder_plan.dart';
 import 'package:chitragupta/core/tasks.dart';
+import 'package:chitragupta/core/template.dart';
 import 'package:chitragupta/core/threads.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -115,6 +116,14 @@ void main() {
     const s = 'intro\n- [ ] a\n- [ ] b\noutro';
     final t = parseTasks(s)..removeAt(0);
     expect(mergeTasks(s, [...t, Task('c')]), 'intro\n- [ ] b\noutro\n- [ ] c');
+  });
+
+  test('template placeholders', () {
+    final at = DateTime(2027, 3, 4, 15, 5);
+    String f(String s) => Template.fillIn(s, at, 'Plan');
+    expect(f('{{title}} {{date}} {{ time }}'), 'Plan 2027-03-04 15:05');
+    expect(f('{{date:dddd, D MMMM YY}} {{time:h:mm a}} {{date:[Day] DD}}'), 'Thursday, 4 March 27 3:05 pm Day 04');
+    expect(f('{{other}} {date}'), '{{other}} {date}');
   });
 
   test('links', () {

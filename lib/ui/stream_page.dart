@@ -15,6 +15,7 @@ import 'file_sheet.dart';
 import 'media.dart';
 import 'note_card.dart';
 import 'note_page.dart';
+import 'paste.dart';
 import 'scope.dart';
 
 /// A conversation with yourself: notes oldest to newest, and the composer.
@@ -185,6 +186,7 @@ class _StreamPageState extends State<StreamPage> {
 
   PreferredSizeWidget _chosenBar(List<Note> chosen) {
     final store = context.readStore, starred = chosen.every((n) => n.starred), archived = chosen.every((n) => n.archived);
+    final photo = chosen.length == 1 ? switch (chosen.single.bodyParts.images) { [final i] => store.vault!.findFile(chosen.single, i), _ => null } : null;
     return AppBar(
       backgroundColor: context.colors.primaryContainer,
       leading: IconButton(tooltip: 'Clear selection', icon: const Icon(Icons.close), onPressed: () => setState(_chosen.clear)),
@@ -202,6 +204,7 @@ class _StreamPageState extends State<StreamPage> {
         PopupMenuButton<String>(
           itemBuilder: (_) => [
             const PopupMenuItem(value: 'share', child: Text('Share')),
+            if (photo != null) const PopupMenuItem(value: 'photo', child: Text('Copy photo')),
             const PopupMenuItem(value: 'copy', child: Text('Copy text')),
             PopupMenuItem(value: 'archive', child: Text(archived ? 'Restore from archive' : 'Archive')),
             const PopupMenuItem(value: 'delete', child: Text('Delete')),
@@ -213,6 +216,8 @@ class _StreamPageState extends State<StreamPage> {
                 await attempt(context, 'Sharing', () => shareNotes(store, chosen));
               case 'copy':
                 await Clipboard.setData(ClipboardData(text: chosen.map(plainText).join('\n\n')));
+              case 'photo':
+                await copyPhoto(context, photo!);
               case 'archive':
                 await archiveNotes(context, chosen, on: !archived);
               case 'delete':

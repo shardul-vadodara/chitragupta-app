@@ -1,6 +1,9 @@
 package app.chitragupta.chitragupta
 
 import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -65,6 +68,14 @@ class MainActivity : FlutterActivity() {
                         val view = WebViewFlutterAndroidExternalApi.getWebView(flutterEngine, (call.arguments as Number).toLong())
                         if (view != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) SafeWebClient.guard(view) { result.success(null) }
                     }
+                    // Looks only at what kind of thing was copied, which Android does not announce.
+                    "hasPasted" -> result.success(copiedKind() != null)
+                    "pasted" -> {
+                        val uris = copiedUris()
+                        val mime = copiedKind()
+                        copyIn(uris, mime, ours = true) { files -> result.success(files) }
+                    }
+                    "copyPhoto" -> result.success(copyPhoto(call.arguments as String))
                     "addWidget" -> result.success(addWidget())
                     "open" -> result.success(open(call.arguments as String))
                     "mediaInfo" -> {
@@ -132,21 +143,40 @@ class MainActivity : FlutterActivity() {
         val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
         val mime = intent.type
         // The permission to read a shared file ends with this activity, so copy it now.
-        worker.execute {
-            val dir = File(cacheDir, "shared/${System.currentTimeMillis()}").apply { mkdirs() }
-            val files = uris.mapIndexedNotNull { i, uri -> copy(uri, mime, File(dir, "$i")) }
-            runOnUiThread {
-                if (files.isNotEmpty() || text.isNotBlank()) {
-                    shares.add(mapOf("text" to text, "subject" to subject, "paths" to files, "failed" to uris.size - files.size))
-                    channel?.invokeMethod("shared", null)
-                }
+        copyIn(uris, mime) { files ->
+            if (files.isNotEmpty() || text.isNotBlank()) {
+                shares.add(mapOf("text" to text, "subject" to subject, "paths" to files, "failed" to uris.size - files.size))
+                channel?.invokeMethod("shared", null)
             }
         }
     }
 
-    private fun copy(uri: Uri, mime: String?, dir: File): String? = try {
-        // Only what another app hands over; never a path into this app's own files.
-        require(uri.scheme == "content" && uri.authority?.startsWith(packageName) != true)
+    private fun copyIn(uris: List<Uri>, mime: String?, ours: Boolean = false, done: (List<String>) -> Unit) = worker.execute {
+        val dir = File(cacheDir, "shared/${System.currentTimeMillis()}").apply { mkdirs() }
+        val files = uris.mapIndexedNotNull { i, uri -> copy(uri, mime, File(dir, "$i"), ours) }
+        runOnUiThread { done(files) }
+    }
+
+    private val clipboard get() = getSystemService(ClipboardManager::class.java)
+
+    /** The type of a copied picture or file; null for text, or nothing. */
+    private fun copiedKind(): String? = clipboard.primaryClipDescription?.let { d ->
+        (0 until d.mimeTypeCount).map(d::getMimeType).firstOrNull { !it.startsWith("text/") || it == ClipDescription.MIMETYPE_TEXT_URILIST }
+    }
+
+    private fun copiedUris(): List<Uri> = clipboard.primaryClip?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } }.orEmpty()
+
+    private fun copyPhoto(path: String): Boolean = try {
+        clipboard.setPrimaryClip(ClipData.newUri(contentResolver, "Photo", FileProvider.getUriForFile(this, "$packageName.files", File(path))))
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun copy(uri: Uri, mime: String?, dir: File, ours: Boolean): String? = try {
+        // Another app must not be able to hand over this app's own files. Pasting
+        // a photo copied here is asked for by the person, so that is allowed.
+        require(uri.scheme == "content" && (ours || uri.authority?.startsWith(packageName) != true))
         val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty().substringAfterLast('/')
         var ext = name.substringAfterLast('.', "").lowercase()

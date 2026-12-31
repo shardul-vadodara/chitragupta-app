@@ -1,8 +1,30 @@
 #include "flutter_window.h"
 
-#include <optional>
+#include <flutter/standard_method_codec.h>
 
+#include <optional>
+#include <string>
+
+#include "clipboard.h"
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+
+std::wstring Wide(const std::string& s) {
+  if (s.empty()) return {};
+  std::wstring out(MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), static_cast<int>(out.size()));
+  return out;
+}
+
+std::string Narrow(const std::wstring& s) {
+  if (s.empty()) return {};
+  std::string out(WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0, nullptr, nullptr), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), static_cast<int>(out.size()), nullptr, nullptr);
+  return out;
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,6 +47,23 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  // The Dart side is lib/services/native.dart.
+  channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "chitragupta/native", &flutter::StandardMethodCodec::GetInstance());
+  channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto* text = std::get_if<std::string>(call.arguments());
+    if (call.method_name() == "hasPasted") {
+      result->Success(flutter::EncodableValue(clipboard::HasMedia()));
+    } else if (call.method_name() == "pasted" && text) {
+      flutter::EncodableList out;
+      for (const auto& path : clipboard::Read(GetHandle(), Wide(*text))) out.emplace_back(Narrow(path));
+      result->Success(flutter::EncodableValue(out));
+    } else if (call.method_name() == "copyPhoto" && text) {
+      result->Success(flutter::EncodableValue(clipboard::WritePhoto(GetHandle(), Wide(*text))));
+    } else {
+      result->NotImplemented();
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -40,6 +79,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

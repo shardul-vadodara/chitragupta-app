@@ -13,7 +13,8 @@ void openView(BuildContext context, SavedView v) => Navigator.of(context).push(M
 /// Asks for a name and keeps [filter] under it. The saved name, or null.
 Future<String?> nameView(BuildContext context, NoteFilter filter, {SavedView? was}) async {
   final store = context.readStore;
-  final name = await showDialog<String>(context: context, builder: (_) => _NameDialog(name: was?.name ?? filter.describe(), taken: {for (final v in store.views) if (v.name != was?.name) v.name.toLowerCase()}));
+  final name = await askName(context,
+      title: 'Save view', name: was?.name ?? filter.describe(), taken: {for (final v in store.views) if (v.name != was?.name) v.name.toLowerCase()}, clash: 'There is already a view of this name');
   if (name == null || !context.mounted) return null;
   return attempt(context, 'Saving the view', () async {
     await store.saveView(SavedView(name, filter), was: was?.name);
@@ -21,9 +22,13 @@ Future<String?> nameView(BuildContext context, NoteFilter filter, {SavedView? wa
   });
 }
 
+/// Asks for a name that is not [taken] (in lower case).
+Future<String?> askName(BuildContext context, {required String title, required String name, required Set<String> taken, required String clash}) =>
+    showDialog<String>(context: context, builder: (_) => _NameDialog(title: title, name: name, taken: taken, clash: clash));
+
 class _NameDialog extends StatefulWidget {
-  const _NameDialog({required this.name, required this.taken});
-  final String name;
+  const _NameDialog({required this.title, required this.name, required this.taken, required this.clash});
+  final String title, name, clash;
   final Set<String> taken;
   @override
   State<_NameDialog> createState() => _NameDialogState();
@@ -45,13 +50,13 @@ class _NameDialogState extends State<_NameDialog> {
           final name = v.text.trim(), taken = widget.taken.contains(name.toLowerCase());
           void done() => name.isEmpty || taken ? null : Navigator.pop(context, name);
           return AlertDialog(
-            title: const Text('Save view'),
+            title: Text(widget.title),
             content: TextField(
                 controller: _name,
                 autofocus: true,
                 textCapitalization: TextCapitalization.sentences,
                 onSubmitted: (_) => done(),
-                decoration: InputDecoration(labelText: 'Name', border: const OutlineInputBorder(), errorText: taken ? 'There is already a view of this name' : null)),
+                decoration: InputDecoration(labelText: 'Name', border: const OutlineInputBorder(), errorText: taken ? widget.clash : null)),
             actions: [
               TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
               FilledButton(onPressed: name.isEmpty || taken ? null : done, child: const Text('Save')),

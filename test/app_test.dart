@@ -7,6 +7,7 @@ import 'package:chitragupta/core/note.dart';
 import 'package:chitragupta/core/threads.dart';
 import 'package:chitragupta/main.dart';
 import 'package:chitragupta/services/audio.dart';
+import 'package:chitragupta/ui/media.dart';
 import 'package:chitragupta/ui/mentions.dart';
 import 'package:chitragupta/ui/note_card.dart';
 import 'package:flutter/services.dart';
@@ -394,6 +395,169 @@ void main() {
     await settle(t);
     final n = h.store.notes.single;
     expect((n.type, n.bodyParts.text, n.bodyParts.images.length), (NoteType.photo, 'New caption', 1));
+  });
+
+  group('pasting', () {
+    late List<String> copied, sent;
+    const native = MethodChannel('chitragupta/native'), folders = MethodChannel('plugins.flutter.io/path_provider');
+
+    void clipboard(WidgetTester t) {
+      copied = [];
+      sent = [];
+      final m = t.binding.defaultBinaryMessenger;
+      m.setMockMethodCallHandler(folders, (_) async => h.dir.path);
+      m.setMockMethodCallHandler(native, (c) async {
+        if (c.method == 'copyPhoto') sent.add(c.arguments as String);
+        return switch (c.method) { 'hasPasted' => copied.isNotEmpty, 'pasted' => copied, 'copyPhoto' => true, _ => null };
+      });
+      m.setMockMethodCallHandler(SystemChannels.platform, (c) async => switch (c.method) {
+            'Clipboard.getData' => {'text': 'only words'},
+            'Clipboard.hasStrings' => {'value': true},
+            _ => null,
+          });
+      addTearDown(() {
+        for (final c in [folders, native, SystemChannels.platform]) {
+          m.setMockMethodCallHandler(c, null);
+        }
+      });
+    }
+
+    Future<void> ctrlV(WidgetTester t) async {
+      await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle(t);
+    }
+
+    testWidgets('a photo, with Ctrl+V, from the menu and from +', (t) async {
+      await open(t);
+      clipboard(t);
+      await t.tap(find.text('Inbox').last);
+      await settle(t);
+      await t.tap(find.byType(TextField).last);
+      await settle(t);
+      await ctrlV(t);
+      expect(find.text('only words'), findsOneWidget);
+      await t.enterText(find.byType(TextField).last, 'Seen today');
+      copied = [h.file('a.png', png).path];
+      await ctrlV(t);
+      expect(find.byType(MediaPreviewPage), findsOneWidget);
+      // Another beside it, from the caption.
+      await t.tap(find.byType(TextField).last);
+      copied = [h.file('b.png', png).path];
+      await ctrlV(t);
+      await shot(t, 'paste_preview');
+      await t.tap(find.widgetWithText(FilledButton, 'Inbox'));
+      await settle(t);
+      final n = h.store.notes.single;
+      expect(n.bodyParts.images, hasLength(2));
+      expect(n.bodyParts.text, 'Seen today');
+
+      await t.longPress(find.byType(TextField).last);
+      await settle(t);
+      expect(find.text('Paste'), findsOneWidget);
+      await shot(t, 'paste_menu');
+      await t.tap(find.text('Paste'));
+      await settle(t);
+      expect(find.byType(MediaPreviewPage), findsOneWidget);
+      await t.tap(find.byType(CloseButton));
+      await settle(t);
+      await t.tap(find.byTooltip('Attach or add'));
+      await settle(t);
+      await t.tap(find.text('Paste'));
+      await settle(t);
+      expect(find.byType(MediaPreviewPage), findsOneWidget);
+      copied = [];
+    });
+
+    testWidgets('into a note, keeping the words typed so far', (t) async {
+      await open(t, seed: () => h.store.addText('Plan'));
+      clipboard(t);
+      await t.tap(find.text('Inbox').last);
+      await settle(t);
+      await t.tap(find.text('Plan'));
+      await settle(t);
+      await t.enterText(find.widgetWithText(TextField, 'Plan').last, 'Plan for May');
+      copied = [h.file('a.png', png).path];
+      await ctrlV(t);
+      await settle(t); // many files are looked at, one after another
+      await shot(t, 'paste_note');
+      final n = h.store.notes.single;
+      expect(n.bodyParts.text, 'Plan for May');
+      expect(n.bodyParts.images, hasLength(1));
+    });
+
+    testWidgets('a photo is copied out', (t) async {
+      await open(t, seed: () => h.store.addMedia([h.file('a.png', png).path]));
+      clipboard(t);
+      await t.tap(find.text('Inbox').last);
+      await settle(t);
+      await t.tap(find.byType(PhotoGrid));
+      await settle(t);
+      await t.tap(find.byTooltip('Copy photo'));
+      await settle(t);
+      expect(File(sent.single).existsSync(), isTrue);
+      expect(find.text('Photo copied'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a template: saved from a note, used from +', (t) async {
+    await open(t, seed: () => h.store.addText('Attended by\n\nDecided'));
+    await t.tap(find.text('Inbox').last);
+    await settle(t);
+    await t.tap(find.textContaining('Attended by'));
+    await settle(t);
+    await t.tap(find.byType(PopupMenuButton<String>).last);
+    await settle(t);
+    await t.tap(find.text('Save as template'));
+    await settle(t);
+    await t.enterText(find.byType(TextField).last, 'Meeting');
+    await settle(t);
+    await t.tap(find.text('Save'));
+    await settle(t);
+    await t.pageBack();
+    await settle(t);
+    expect(h.store.notes, hasLength(1));
+    await t.pump(const Duration(seconds: 5)); // the message has gone
+    await settle(t);
+    await t.tap(find.byTooltip('Attach or add'));
+    await settle(t);
+    await shot(t, 'more');
+    await t.tap(find.text('Template'));
+    await settle(t);
+    await shot(t, 'templates');
+    await t.tap(find.text('Meeting'));
+    await settle(t);
+    await shot(t, 'from_template');
+    expect(h.store.notes, hasLength(2));
+    expect(h.store.notes.every((n) => n.bodyParts.text == 'Attended by\n\nDecided'), isTrue);
+  });
+
+  testWidgets('calendar: any day’s notes, dues and habits', (t) async {
+    final now = DateTime.now(), later = DateTime(now.year, now.month + 1, 10, 11);
+    await open(t, seed: () async {
+      final n = await h.store.addText('Written today');
+      await h.store.update(n, (n) => n.reminder = later);
+      await h.store.addHabit(Habit('Walk', start: DateTime(now.year, now.month, now.day)));
+    });
+    await t.tap(find.text('Today').last);
+    await settle(t);
+    await t.tap(find.byTooltip('Open the calendar'));
+    await settle(t);
+    expect(find.text('Written today'), findsOneWidget);
+    expect(find.text('Walk'), findsOneWidget);
+    await shot(t, 'calendar');
+    await t.tap(find.byTooltip('Next month'));
+    await settle(t);
+    await t.tap(find.text('10'));
+    await settle(t);
+    expect(find.text('Due'), findsNWidgets(2));
+    expect(find.text(clock(later)), findsOneWidget);
+    expect(find.text('Walk'), findsNothing);
+    await shot(t, 'calendar_later');
+    await t.tap(find.text('Today').last);
+    await settle(t);
+    expect(find.text('Walk'), findsOneWidget);
   });
 
   testWidgets('a clipped article reads well', (t) async {

@@ -3,6 +3,7 @@
 Speak it, write it, share it. A second brain for Android and Windows that keeps everything as plain Markdown, audio and pictures in a folder you own. It works beside Obsidian, or without it. No account, no server.
 
 - **Capture**: voice notes, written notes, photos and videos with captions, and anything shared from WhatsApp, a browser or another app. All of it lands in the Inbox.
+- **Copy and paste**: paste a photo, a screenshot or a copied file wherever you write: from the keyboard, the long-press menu, **+** or Ctrl+V. Open a photo to copy it out.
 - **Links**: YouTube links get their title, channel and picture. Articles are clipped as Markdown with their pictures. On Android, a page that needs a sign-in can be opened in the app and saved whole, or only the part you select.
 - **Quick capture** (Android): a home-screen widget and a Quick Settings tile record without opening the app, even with the screen locked. Add the widget from Settings.
 - **Transcripts**: recordings are transcribed by [Sarvam](https://www.sarvam.ai) with your own API key.
@@ -11,6 +12,8 @@ Speak it, write it, share it. A second brain for Android and Windows that keeps 
 - **Mention**: type `@` to link a person, project, event or note. Each shows where it is mentioned. Links typed in Obsidian count too.
 - **Views**: narrow a search by thread, tag, date or kind, and save it to the top of Threads.
 - **Today**: the day's tasks, what is due, and your habits.
+- **Templates**: save any note as a template and start new ones from it. Files in the vault's `Templates` folder work too, with `{{date}}`, `{{time}}` and `{{title}}`.
+- **Calendar**: tap the date on Today to see any day's notes, what is due and habits.
 - **Habits**: tick, count or avoid, with streaks and a month view. Write about any day, past days too, with photos or a recording.
 
 ## Install

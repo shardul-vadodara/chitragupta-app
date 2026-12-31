@@ -24,7 +24,8 @@ class Share {
 /// Made from the widget or the tile, while the app was closed.
 typedef QuickRecording = ({String path, DateTime at, Duration? length});
 
-/// The Kotlin side is MainActivity.kt; the desktop has none and falls back.
+/// The Kotlin side is MainActivity.kt. On Windows, flutter_window.cpp answers
+/// for the clipboard only.
 class Native {
   static const _channel = MethodChannel('chitragupta/native');
 
@@ -42,6 +43,24 @@ class Native {
         else
           Share(text: '${m['text']}', subject: '${m['subject']}', paths: [...(m['paths'] as List).cast<String>()], failed: m['failed'] as int),
     ];
+  }
+
+  /// Whether a picture or file was copied. Android shows no notice for this.
+  static Future<bool> hasPasted() async => await _ask<bool>('hasPasted') ?? false;
+
+  /// The copied pictures and files, as paths. Pictures with no file of their
+  /// own are saved in [dir].
+  static Future<List<String>> pasted(String dir) async => [...?(await _ask<List>('pasted', dir))?.cast<String>()];
+
+  static Future<bool> copyPhoto(String path) async => await _ask<bool>('copyPhoto', path) ?? false;
+
+  /// Null on a system that has no such call.
+  static Future<T?> _ask<T>(String method, [Object? arguments]) async {
+    try {
+      return await _channel.invokeMethod<T>(method, arguments);
+    } on MissingPluginException {
+      return null;
+    }
   }
 
   /// Ends when the web page in the view with this identifier crashes. Until

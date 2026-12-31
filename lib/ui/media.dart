@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
 import '../core/dates.dart';
@@ -10,6 +11,7 @@ import '../core/threads.dart';
 import '../data/store.dart';
 import '../services/native.dart';
 import 'mentions.dart';
+import 'paste.dart';
 import 'scope.dart';
 
 bool isImage(String path) => imageExtensions.contains(Store.extensionOf(path));
@@ -57,17 +59,33 @@ class PhotoGrid extends StatelessWidget {
       errorBuilder: (c, _, _) => ColoredBox(color: c.colors.surfaceContainerHigh, child: Icon(Icons.broken_image_outlined, color: c.colors.onSurfaceVariant)));
 }
 
-class PhotoViewer extends StatelessWidget {
+class PhotoViewer extends StatefulWidget {
   const PhotoViewer({super.key, required this.paths, this.start = 0});
   final List<String> paths;
   final int start;
+  @override
+  State<PhotoViewer> createState() => _PhotoViewerState();
+}
+
+class _PhotoViewerState extends State<PhotoViewer> {
+  late final _pages = PageController(initialPage: widget.start);
+  late int _at = widget.start;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
-        body: PageView(controller: PageController(initialPage: start), children: [
-          for (final f in paths) InteractiveViewer(maxScale: 5, child: Center(child: PhotoGrid.photo(context, f, fit: BoxFit.contain, width: null))),
+        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, actions: [
+          IconButton(tooltip: 'Copy photo', icon: const Icon(Icons.copy), onPressed: () => copyPhoto(context, widget.paths[_at])),
+          IconButton(tooltip: 'Share photo', icon: const Icon(Icons.share_outlined), onPressed: () => attempt(context, 'Sharing', () => SharePlus.instance.share(ShareParams(files: [XFile(widget.paths[_at])])))),
+        ]),
+        body: PageView(controller: _pages, onPageChanged: (i) => setState(() => _at = i), children: [
+          for (final f in widget.paths) InteractiveViewer(maxScale: 5, child: Center(child: PhotoGrid.photo(context, f, fit: BoxFit.contain, width: null))),
         ]),
       );
 }
@@ -265,13 +283,18 @@ class _MediaPreviewPageState extends State<MediaPreviewPage> {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
             child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Expanded(
-                child: TextField(
+                child: MediaPaste(
+                  onPaste: (f) => setState(() => _paths.addAll(f)),
+                  builder: (_, menu, keyboard) => TextField(
                   controller: _caption,
+                  contextMenuBuilder: menu,
+                  contentInsertionConfiguration: keyboard,
                   minLines: 1,
                   maxLines: 5,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: InputDecoration(
                       hintText: 'Caption', filled: true, fillColor: context.colors.surfaceContainerLowest, border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none)),
+                ),
                 ),
               ),
               const SizedBox(width: 8),
