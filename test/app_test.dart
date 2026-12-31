@@ -24,6 +24,14 @@ Future<void> settle(WidgetTester t) async {
   }
 }
 
+/// For what takes many file steps, one after another.
+Future<void> until(WidgetTester t, bool Function() done) async {
+  for (var i = 0; i < 20 && !done(); i++) {
+    await settle(t);
+  }
+  await settle(t);
+}
+
 late Harness h;
 
 Future<void> open(WidgetTester t, {Size size = const Size(400, 860), Future<void> Function()? seed}) async {
@@ -480,7 +488,7 @@ void main() {
       await t.enterText(find.widgetWithText(TextField, 'Plan').last, 'Plan for May');
       copied = [h.file('a.png', png).path];
       await ctrlV(t);
-      await settle(t); // many files are looked at, one after another
+      await until(t, () => h.store.notes.single.bodyParts.images.isNotEmpty);
       await shot(t, 'paste_note');
       final n = h.store.notes.single;
       expect(n.bodyParts.text, 'Plan for May');
