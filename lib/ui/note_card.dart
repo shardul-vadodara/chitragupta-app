@@ -55,7 +55,7 @@ class NoteCard extends StatelessWidget {
               if (work.failed && n.type == NoteType.clip && isPhone) TextButton(style: TextButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: () => openAndClip(context, n), child: const Text('Open and clip')),
             ]),
           )
-        else if (isPhone && store.thin.contains(n.stem))
+        else if (isPhone && store.thin.containsKey(n.stem))
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Row(children: [

@@ -43,8 +43,8 @@ class Store extends ChangeNotifier {
   var _closed = <String>{};
   List<SavedView> views = [];
 
-  /// Clips of which only a summary could be read, by stem.
-  final thin = <String>{};
+  /// Clips of which only a summary could be read: the title it gave, by stem.
+  final thin = <String, String>{};
 
   /// What is happening to a note in the background, by stem; an error stays
   /// until it is tried again.
@@ -494,7 +494,7 @@ class Store extends ChangeNotifier {
         return null;
       }
       final undo = await _fill(n, c);
-      c.thin ? thin.add(n.stem) : thin.remove(n.stem);
+      c.thin ? thin[n.stem] = c.title : thin.remove(n.stem);
       _work(n, null);
       return undo;
     } catch (e) {
@@ -513,7 +513,7 @@ class Store extends ChangeNotifier {
       throw const FormatException('there is no text here to save');
     }
     final undo = await _fill(n, c);
-    c.thin ? thin.add(n.stem) : thin.remove(n.stem);
+    c.thin ? thin[n.stem] = c.title : thin.remove(n.stem);
     _work(n, null);
     return undo;
   }
@@ -538,7 +538,8 @@ class Store extends ChangeNotifier {
           before = Note(stem: x.stem, dir: x.dir, created: x.created, type: x.type, title: x.title, body: x.body, source: x.source, site: x.site, author: x.author, clipNote: x.clipNote);
           pictures = [...x.bodyParts.images];
           final said = _saidWith(x);
-          if (x.title.isEmpty || x.title == x.source) x.title = c.title;
+          // A summary may carry the title of a sign-in page.
+          if (x.title.isEmpty || x.title == x.source || (c.title.isNotEmpty && x.title == thin[x.stem])) x.title = c.title;
           if (c.site.isNotEmpty) x.site = c.site;
           if (c.author.isNotEmpty) x.author = c.author;
           x.source = '${c.url}';
