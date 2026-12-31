@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:chitragupta/core/dates.dart';
+import 'package:chitragupta/core/filter.dart';
 import 'package:chitragupta/core/habit.dart';
 import 'package:chitragupta/core/note.dart';
 import 'package:chitragupta/core/threads.dart';
@@ -180,7 +181,125 @@ void main() {
     h.end();
   });
 
+  test('mentions: beside the thread they name, never filed there', () async {
+    final h = await Harness.start();
+    final a = await h.store.addText('Quote is in', to: [web]);
+    final b = await h.store.addText('Ask [[ravi]] about [[${a.stem}|the quote]]');
+    await h.store.addText('[[Ravi]] again', to: [ravi]);
+    expect(h.store.mentionsOf(ravi).map((n) => n.stem), [b.stem]);
+    expect(h.store.mentionsOfNote(a).map((n) => n.stem), [b.stem]);
+    expect(b.isInbox, isTrue);
+    expect(h.store.follow('RAVI').thread, ravi);
+    expect(h.store.follow(a.stem).note, a);
+    expect(h.store.follow('Nobody'), (note: null, thread: null));
+    await h.store.update(b, (n) => n.refs = [a.stem]);
+    expect(h.store.mentionsOfNote(a), isEmpty, reason: 'it already shows as a reply');
+    await h.store.archive([h.store.byStem(b.stem)!]);
+    expect(h.store.mentionsOf(ravi), isEmpty);
+    h.end();
+  });
+
+  test('views persist, are renamed and removed; unknown entries stay', () async {
+    final h = await Harness.start(seed: (d) => File('${d.path}/Chitragupta/views.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('[7, {"name": "Old", "starred": true, "colour": "red"}]'));
+    expect(h.store.views.single.filter.starred, isTrue);
+    await h.store.addText('for Ravi', to: [ravi]);
+    await h.store.addText('for nobody');
+    await h.store.saveView(SavedView('With Ravi', NoteFilter(threads: {ravi}, days: 30)));
+    expect(h.store.find(h.store.views.last.filter).single.body, 'for Ravi');
+    await h.store.saveView(const SavedView('New', NoteFilter(words: 'x')), was: 'Old');
+    await h.store.refresh();
+    expect(h.store.views.map((v) => v.name), ['New', 'With Ravi']);
+    await h.store.removeView(h.store.views.last);
+    expect(jsonDecode(File('${h.dir.path}/Chitragupta/views.json').readAsStringSync()), [
+      7,
+      {'name': 'New', 'colour': 'red', 'words': 'x'}
+    ]);
+    h.end();
+  });
+
+  test('a views file that cannot be read is left alone', () async {
+    final h = await Harness.start(seed: (d) => File('${d.path}/Chitragupta/views.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('[{"name": '));
+    await expectLater(h.store.saveView(const SavedView('A', NoteFilter(starred: true))), throwsA(isA<FileSystemException>()));
+    expect(File('${h.dir.path}/Chitragupta/views.json').readAsStringSync(), '[{"name": ');
+    h.end();
+  });
+
   group('links', () {
+    final long = 'Words enough to be counted as the text of an article, with commas, and so on. ' * 5;
+    String article(String s) => '<html><head><title>T</title><meta property="og:description" content="Summary"></head><body><article><p>$s $long</p><img src="/p.png"></article></body></html>';
+    Future<http.Response> Function(http.Request) serve(String Function() page) =>
+        (r) async => r.url.path.endsWith('.png') ? http.Response.bytes(png, 200) : http.Response(page(), 200, headers: {'content-type': 'text/html; charset=utf-8'});
+
+    test('reading a page again replaces it, keeps what was written, and can be undone', () async {
+      var page = article('First');
+      final h = await Harness.start(web: serve(() => page));
+      final n = await h.store.addText('For the workshop\n\nhttps://example.com/a\n\nAnd ask Ravi');
+      await settle(h, n.stem);
+      final one = h.store.byStem(n.stem)!;
+      expect(one.body, allOf(startsWith('For the workshop'), contains('And ask Ravi'), contains('First')));
+      page = article('Second');
+      final undo = await h.store.clip(one);
+      final two = h.store.byStem(n.stem)!;
+      expect(two.body, allOf(startsWith('For the workshop'), contains('And ask Ravi'), contains('Second'), isNot(contains('First'))));
+      expect('For the workshop'.allMatches(two.body), hasLength(1));
+      expect(Directory(n.dir).listSync().where((f) => f.path.endsWith('.png')), hasLength(1), reason: 'the old picture went to the trash');
+      expect(Directory('${h.dir.path}/.trash').listSync().whereType<File>().where((f) => f.path.endsWith('.md')).single.readAsStringSync(), contains('First'));
+      await undo!();
+      final back = h.store.byStem(n.stem)!;
+      expect(back.body, one.body);
+      expect(File('${n.dir}/${back.bodyParts.images.single}').existsSync(), isTrue);
+      expect(Directory(n.dir).listSync().where((f) => f.path.endsWith('.png')), hasLength(1));
+      h.end();
+    });
+
+    test('a page read in by an earlier version is not doubled', () async {
+      final h = await Harness.start(web: serve(() => article('New')));
+      final n = await h.store.addText('Old article text');
+      final f = File(n.path);
+      f.writeAsStringSync(f.readAsStringSync().replaceFirst('type: text', 'type: clip\nsource: "https://example.com/a"').replaceFirst('title: ""', 'title: "T"'));
+      await h.store.refresh();
+      await h.store.clip(h.store.byStem(n.stem)!);
+      expect(h.store.byStem(n.stem)!.body, allOf(contains('New'), isNot(contains('Old article'))));
+      h.end();
+    });
+
+    test('a summary never replaces an article', () async {
+      var page = article('Whole');
+      final h = await Harness.start(web: serve(() => page));
+      final n = await h.store.addText('https://example.com/a');
+      await settle(h, n.stem);
+      final had = h.store.byStem(n.stem)!.body;
+      page = '<html><head><title>T</title><meta property="og:description" content="Summary"></head><body>Please sign in</body></html>';
+      expect(await h.store.clip(h.store.byStem(n.stem)!), isNull);
+      expect(h.store.byStem(n.stem)!.body, had);
+      expect(h.store.work[n.stem]!.failed, isTrue);
+      h.end();
+    });
+
+    test('a page opened in the app is saved whole, or only what was chosen', () async {
+      final h = await Harness.start(web: serve(() => '<html><head><title>T</title><meta property="og:description" content="Summary"></head><body>Please sign in</body></html>'));
+      final n = await h.store.addText('Read later https://example.com/a');
+      await settle(h, n.stem);
+      expect(h.store.thin, {n.stem});
+      final undo = await h.store.clipOpen(h.store.byStem(n.stem)!, article('Members only'), Uri.parse('https://example.com/full'));
+      var now = h.store.byStem(n.stem)!;
+      expect(now.body, allOf(startsWith('Read later'), contains('Members only'), isNot(contains('Summary'))));
+      expect(now.source, 'https://example.com/full');
+      expect(h.store.thin, isEmpty);
+      await undo();
+      now = h.store.byStem(n.stem)!;
+      expect(now.source, 'https://example.com/a');
+      expect(now.body, contains('Summary'));
+      await h.store.clipOpen(now, article('Members only'), Uri.parse('https://example.com/a'), selection: 'just <b>this</b> <a href="/x">bit</a>');
+      now = h.store.byStem(n.stem)!;
+      expect(now.body, 'Read later https://example.com/a\n\njust **this** [bit](https://example.com/x)');
+      h.end();
+    });
+
     test('YouTube: title, channel and picture', () async {
       final h = await Harness.start(
           web: (r) async => r.url.host == 'i.ytimg.com'

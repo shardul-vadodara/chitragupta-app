@@ -44,6 +44,10 @@ class Native {
     ];
   }
 
+  /// Ends when the web page in the view with this identifier crashes. Until
+  /// then a crash would have closed the app.
+  static Future<void> pageDied(int view) => _channel.invokeMethod<void>('pageDied', view);
+
   /// Waits while they are being filed without the app, so none is filed twice.
   static Future<List<QuickRecording>> takeRecordings() async {
     if (!isPhone) return [];

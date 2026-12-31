@@ -9,7 +9,7 @@ import 'package:path/path.dart' as p;
 
 /// What could be read from a web address.
 class Clip {
-  Clip({required this.url, this.title = '', this.site = '', this.author = '', this.excerpt = '', this.markdown = '', this.images = const []});
+  Clip({required this.url, this.title = '', this.site = '', this.author = '', this.excerpt = '', this.markdown = '', this.images = const [], this.thin = false});
   final Uri url;
   final String title;
   final String site;
@@ -17,6 +17,7 @@ class Clip {
   final String excerpt;
   final String markdown; // with "⟦img:0⟧" where images[0] belongs
   final List<String> images; // downloaded files
+  final bool thin; // only a summary could be read: a menu, or a login wall
 }
 
 /// Clips web pages: a video or social link becomes a preview card, an article
@@ -52,6 +53,9 @@ class Clipper {
     if (r.statusCode >= 400 || !type.contains('html')) return Clip(url: url, site: siteName(url));
     return _page(_decode(r), url);
   }
+
+  /// A page already open in the app's browser, or just the part of it chosen.
+  Future<Clip> read(String source, Uri url, {String? selection}) => _page(source, url, selection: selection);
 
   Future<http.Response> _get(Uri url, int max) async {
     if (!url.isScheme('http') && !url.isScheme('https')) throw const FormatException('Not a web address');
@@ -89,7 +93,7 @@ class Clipper {
     return Clip(url: url, title: title, site: 'YouTube', author: author, markdown: img == null ? '' : '⟦img:0⟧', images: [?img]);
   }
 
-  Future<Clip> _page(String source, Uri url) async {
+  Future<Clip> _page(String source, Uri url, {String? selection}) async {
     final doc = html.parse(source);
     String meta(List<String> names) {
       for (final n in names) {
@@ -103,17 +107,18 @@ class Clipper {
     final excerpt = meta(['og:description', 'description', 'twitter:description']);
     final cover = meta(['og:image', 'twitter:image']);
     final base = Uri.tryParse(doc.querySelector('base')?.attributes['href'] ?? '') ?? url;
-    final article = findArticle(doc);
+    final article = selection == null ? findArticle(doc) : html.parse(selection).body;
     final md = article == null ? null : HtmlToMarkdown(url.resolveUri(base)).convert(article);
 
     final wanted = <Uri>[...?md?.images];
     var text = md?.text ?? '';
     // Too little text is a menu or a login wall, not an article.
-    if (text.replaceAll(RegExp(r'⟦img:\d+⟧'), '').trim().length < 280) {
+    final thin = selection == null && text.replaceAll(RegExp(r'⟦img:\d+⟧'), '').trim().length < 280;
+    if (thin) {
       wanted.clear();
       text = excerpt;
     }
-    final coverUri = cover.isEmpty ? null : url.resolve(cover);
+    final coverUri = cover.isEmpty || selection != null ? null : url.resolve(cover);
     if (coverUri != null && !wanted.contains(coverUri)) {
       text = text.replaceAllMapped(RegExp(r'⟦img:(\d+)⟧'), (m) => '⟦img:${int.parse(m[1]!) + 1}⟧');
       wanted.insert(0, coverUri);
@@ -135,7 +140,7 @@ class Clipper {
         .trim();
     final siteTag = meta(['og:site_name']);
     return Clip(
-        url: url, title: title, site: siteTag.isEmpty ? siteName(url) : siteTag, author: meta(['author', 'article:author']).replaceFirst(RegExp(r'^https?://.*'), ''), excerpt: excerpt, markdown: text, images: got);
+        url: url, title: title, site: siteTag.isEmpty ? siteName(url) : siteTag, author: meta(['author', 'article:author']).replaceFirst(RegExp(r'^https?://.*'), ''), excerpt: excerpt, markdown: text, images: got, thin: thin);
   }
 
   static int _n = 0;

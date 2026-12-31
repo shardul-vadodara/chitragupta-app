@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:path/path.dart' as p;
 
 import '../core/dates.dart';
+import '../core/filter.dart';
 import '../core/habit.dart';
 import '../core/links.dart';
 import '../core/note.dart';
@@ -276,6 +277,27 @@ class Vault {
     return moves;
   }
 
+  /// Leaves a copy of the note in `.trash`, before much of it is replaced.
+  Future<void> keepCopy(Note n) async {
+    final to = p.join(root, '.trash', '${DateTime.now().microsecondsSinceEpoch} ${n.stem}.md');
+    await Directory(p.dirname(to)).create(recursive: true);
+    await File(n.path).copy(to);
+  }
+
+  /// Moves pictures and files made for [n] that it no longer shows, for
+  /// [restore] to bring back.
+  Future<List<(String, String)>> trashUnused(Note n, Iterable<String> names) async {
+    final kept = {...n.bodyParts.images, ...n.bodyParts.files}, moves = <(String, String)>[];
+    for (final name in names) {
+      final f = '${n.dir}/$name';
+      if (kept.contains(name) || name.contains('/') || !name.startsWith(n.stem) || !await File(f).exists()) continue;
+      final to = p.join(root, '.trash', '${DateTime.now().microsecondsSinceEpoch} $name');
+      await _moveFile(f, to);
+      moves.add((f, to));
+    }
+    return moves;
+  }
+
   Future<void> restore(List<(String, String)> moves) async {
     for (final (from, to) in moves) {
       if (!await File(from).exists()) await _moveFile(to, from);
@@ -340,6 +362,33 @@ class Vault {
     on ? keys.add(key) : keys.remove(key);
     await _saveJson(file, keys.toList()..sort());
     return keys;
+  }
+
+  static List<SavedView> _views(Object? data) => [
+        if (data is List)
+          for (final e in data)
+            if (e is Map && '${e['name'] ?? ''}'.trim().isNotEmpty) SavedView('${e['name']}'.trim(), NoteFilter.parse(e)),
+      ];
+
+  Future<List<SavedView>> loadViews() async => _views(await _json('views.json'));
+
+  /// Changes the list in `views.json`. Entries and keys this app does not know
+  /// are kept. [was] is the name being replaced; without [view] it is removed.
+  Future<List<SavedView>> saveView(SavedView? view, {String? was}) async {
+    final f = File(p.join(home, 'views.json')), data = await _json('views.json');
+    if (data is! List && await f.exists()) throw FileSystemException('views.json cannot be read, so it was left alone', f.path);
+    final list = [...?(data as List?)];
+    bool named(Object? e, String? name) => name != null && e is Map && '${e['name']}'.trim().toLowerCase() == name.trim().toLowerCase();
+    var i = list.indexWhere((e) => named(e, was));
+    if (view == null) {
+      if (i >= 0) list.removeAt(i);
+    } else {
+      final old = i < 0 ? const {} : list[i] as Map;
+      final made = {...old, 'name': view.name, ...view.filter.toJson()}..removeWhere((_, v) => v == null);
+      i < 0 ? list.add(made) : list[i] = made;
+    }
+    await _saveJson('views.json', list);
+    return _views(list);
   }
 
   // --- Habits ---

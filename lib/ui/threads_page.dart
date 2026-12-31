@@ -8,6 +8,7 @@ import '../data/store.dart';
 import 'scope.dart';
 import 'stream_page.dart';
 import 'theme.dart';
+import 'views.dart';
 
 void openThread(BuildContext context, ThreadId id, {List<String> refs = const []}) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ThreadPage(id: id, refs: refs)));
@@ -23,7 +24,7 @@ class ThreadPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = context.store.threadOf(id);
+    final t = context.store.threadOf(id), mentions = context.store.mentionsOf(id).length;
     return StreamPage(
       thread: id,
       refs: refs,
@@ -40,6 +41,19 @@ class ThreadPage extends StatelessWidget {
         ),
       ]),
       actions: [ThreadMenu(thread: t)],
+      above: mentions == 0
+          ? null
+          : ListTile(
+              dense: true,
+              leading: const Icon(Icons.alternate_email, size: 20),
+              title: Text('Mentioned in $mentions other ${mentions == 1 ? 'note' : 'notes'}'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => StreamPage(
+                      title: Text('Mentions of ${id.name}', overflow: TextOverflow.ellipsis),
+                      pick: (s) => s.mentionsOf(id),
+                      composer: false,
+                      empty: const EmptyState(icon: Icons.alternate_email, title: 'No mentions', hint: 'Type @ in a note to mention someone or something.'))))),
       empty: EmptyState(icon: threadIcon(id.kind), title: 'Start the conversation', hint: 'Notes, recordings and photos added here belong to ${id.name}.'),
     );
   }
@@ -126,6 +140,12 @@ class _ThreadsPageState extends State<ThreadsPage> {
             if (_kind == null) ...[
               ListTile(leading: const SizedBox(width: 44, child: Icon(Icons.all_inbox_outlined)), title: const Text('All notes'), trailing: Text('${store.notes.length}'), onTap: () => _stream('All notes', (s) => s.notes.toList(), composer: true, hint: 'Everything you save shows here by date.')),
               ListTile(leading: const SizedBox(width: 44, child: Icon(Icons.archive_outlined)), title: const Text('Archive'), trailing: Text('${store.allNotes.length - store.notes.length}'), onTap: () => _stream('Archive', (s) => s.allNotes.where((n) => n.archived).toList(), hint: 'Archived notes keep out of the way here.')),
+              for (final v in store.views)
+                ListTile(
+                    leading: const SizedBox(width: 44, child: Icon(viewIcon)),
+                    title: Text(v.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    trailing: Text('${store.find(v.filter).length}'),
+                    onTap: () => openView(context, v)),
               const Divider(height: 12),
             ],
             if (list.isEmpty)

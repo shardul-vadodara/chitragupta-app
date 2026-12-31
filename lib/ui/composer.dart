@@ -7,6 +7,7 @@ import '../core/tasks.dart';
 import '../core/threads.dart';
 import '../services/native.dart';
 import 'media.dart';
+import 'mentions.dart';
 import 'note_card.dart';
 import 'scope.dart';
 import 'search_page.dart';
@@ -30,7 +31,7 @@ class Composer extends StatefulWidget {
 }
 
 class _ComposerState extends State<Composer> {
-  final _text = TextEditingController();
+  final _text = LinkController();
   late final _focus = FocusNode(onKeyEvent: _key);
   bool _busy = false;
 
@@ -79,7 +80,7 @@ class _ComposerState extends State<Composer> {
     if (isPhone || e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.enter || HardwareKeyboard.instance.isShiftPressed || _text.value.composing.isValid) {
       return KeyEventResult.ignored;
     }
-    _send();
+    if (!MentionHints.takeFirst(context, _text)) _send();
     return KeyEventResult.handled;
   }
 
@@ -154,6 +155,13 @@ class _ComposerState extends State<Composer> {
     if (picked != null) widget.onRefs({...widget.refs, for (final n in picked) n.stem}.toList());
   }
 
+  void _mention() {
+    final v = _text.value, at = v.selection.isValid ? v.selection.end : v.text.length;
+    final put = at == 0 || v.text.substring(0, at).trimRight().length < at ? '@' : ' @';
+    _text.value = TextEditingValue(text: v.text.replaceRange(at, at, put), selection: TextSelection.collapsed(offset: at + put.length));
+    _focus.requestFocus();
+  }
+
   void _more() {
     _focus.unfocus();
     showSheet<void>(
@@ -168,6 +176,7 @@ class _ComposerState extends State<Composer> {
               (Icons.photo_library_outlined, 'Photos, videos and files', 'Add a caption before saving', _files),
               (Icons.checklist, 'Checklist', 'Several tasks at once', _checklist),
               (Icons.reply_all, 'Refer to past notes', 'Choose one or more to answer', _reference),
+              (Icons.alternate_email, 'Mention', 'Or type @ while writing', _mention),
             ])
               ListTile(
                   leading: Icon(icon),
@@ -203,6 +212,7 @@ class _ComposerState extends State<Composer> {
                   ]),
                 ),
               ),
+            MentionHints(controller: _text),
             ListenableBuilder(
               listenable: recorder,
               builder: (context, _) => recorder.active

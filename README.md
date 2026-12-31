@@ -3,11 +3,13 @@
 Speak it, write it, share it. A second brain for Android and Windows that keeps everything as plain Markdown, audio and pictures in a folder you own. It works beside Obsidian, or without it. No account, no server.
 
 - **Capture**: voice notes, written notes, photos and videos with captions, and anything shared from WhatsApp, a browser or another app. All of it lands in the Inbox.
-- **Links**: YouTube links get their title, channel and picture. Articles are clipped as Markdown with their pictures.
+- **Links**: YouTube links get their title, channel and picture. Articles are clipped as Markdown with their pictures. On Android, a page that needs a sign-in can be opened in the app and saved whole, or only the part you select.
 - **Quick capture** (Android): a home-screen widget and a Quick Settings tile record without opening the app, even with the screen locked. Add the widget from Settings.
 - **Transcripts**: recordings are transcribed by [Sarvam](https://www.sarvam.ai) with your own API key.
 - **File**: give notes a project, people, an event, tags or a reminder, one at a time or many together.
 - **Converse**: each project, person and event is a thread. Swipe a note to reply to it, or choose several and reply to them all.
+- **Mention**: type `@` to link a person, project, event or note. Each shows where it is mentioned. Links typed in Obsidian count too.
+- **Views**: narrow a search by thread, tag, date or kind, and save it to the top of Threads.
 - **Today**: the day's tasks, what is due, and your habits.
 - **Habits**: tick, count or avoid, with streaks and a month view. Write about any day, past days too, with photos or a recording.
 
@@ -24,12 +26,13 @@ On first run, choose your vault. Notes are kept in its `Chitragupta` folder; one
 
 - Recordings go to Sarvam only if you add a key. You can switch off automatic transcription, or mark a note *Never transcribe*.
 - Saving a link fetches that page and its pictures.
+- *Open and clip* shows the page as a browser does, so the site can set cookies and run its scripts. *Sign out of all sites* in Settings clears them.
 
 Nothing else is sent. There are no analytics. The API key is stored encrypted on the device and never in the vault.
 
 ## Files
 
-A note is a `.md` file: YAML frontmatter, then `## Context` (or `## Note`), `## Tasks` and `## Transcript`. A recording sits beside its note under the same name. Habits are one file each. Edit anything in Obsidian: properties and headings that the app does not know are left alone.
+A note is a `.md` file: YAML frontmatter, then `## Context` (or `## Note`), `## Tasks` and `## Transcript`. A recording sits beside its note under the same name. Habits are one file each. Saved views are in `views.json`. Edit anything in Obsidian: properties and headings that the app does not know are left alone.
 
 ## Build
 

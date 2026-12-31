@@ -58,3 +58,48 @@ Uri? firstUrl(String text) {
   final uri = Uri.tryParse(m[0]!.replaceFirst(RegExp(r'[.,;:!?\)\]]+$'), ''));
   return uri == null || uri.host.isEmpty ? null : uri;
 }
+
+// --- Links in running text ---
+
+/// `[[name]]` or `[[name|words]]`, but not a picture or a file.
+final _textLink = RegExp(r'(?<!!)\[\[([^\[\]\n|#]+)(?:#[^\[\]\n|]*)?(?:\|([^\[\]\n]*))?\]\]');
+final _hasExtension = RegExp(r'\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|epub|zip)$', caseSensitive: false);
+
+/// A link as written at [start] to [end]: where it leads, and what it reads as.
+class TextLink {
+  const TextLink(this.start, this.end, this.target, this.label, this.labelStart);
+  final int start, end, labelStart;
+  final String target, label;
+}
+
+List<TextLink> textLinks(String text) => [
+      if (text.contains('[['))
+        for (final m in _textLink.allMatches(text))
+          if (!_hasExtension.hasMatch(m[1]!.trim()))
+            // Obsidian may write the folder too; the name is what counts.
+            if (m[1]!.split('/').last.trim() case final target when target.isNotEmpty)
+              if ((m[2]?.trim().isNotEmpty ?? false) ? m[2]! : null case final alias)
+                TextLink(m.start, m.end, target, alias ?? m[1]!, alias == null ? m.start + 2 : m.end - 2 - alias.length),
+    ];
+
+/// The text as it reads, without brackets.
+String plainLinks(String text) {
+  final links = textLinks(text);
+  if (links.isEmpty) return text;
+  final out = StringBuffer();
+  var at = 0;
+  for (final l in links) {
+    out
+      ..write(text.substring(at, l.start))
+      ..write(l.label);
+    at = l.end;
+  }
+  return '$out${text.substring(at)}';
+}
+
+/// A link that reads as [words] and leads to the note [stem].
+String noteLink(String stem, String words) {
+  var w = cleanName(words);
+  if (w.length > 60) w = '${w.substring(0, 57).trimRight()}…';
+  return w.isEmpty || w == stem ? wikilink(stem) : '[[$stem|$w]]';
+}

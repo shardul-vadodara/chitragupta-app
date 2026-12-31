@@ -1,12 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/dates.dart';
+import '../core/links.dart';
 import '../core/note.dart';
 import '../core/tasks.dart';
 import '../core/threads.dart';
 import '../services/audio.dart';
 import '../services/native.dart';
+import 'clip_page.dart';
 import 'media.dart';
+import 'mentions.dart';
 import 'note_page.dart';
 import 'scope.dart';
 import 'theme.dart';
@@ -49,6 +52,15 @@ class NoteCard extends StatelessWidget {
                     style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                     onPressed: () => n.type == NoteType.clip ? store.clip(n) : store.transcribe(n),
                     child: const Text('Try again')),
+              if (work.failed && n.type == NoteType.clip && isPhone) TextButton(style: TextButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: () => openAndClip(context, n), child: const Text('Open and clip')),
+            ]),
+          )
+        else if (isPhone && store.thin.contains(n.stem))
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(children: [
+              Expanded(child: Text('Only a summary could be read', style: small)),
+              TextButton(style: TextButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: () => openAndClip(context, n), child: const Text('Open and clip')),
             ]),
           ),
         if (n.tags.isNotEmpty || filed.isNotEmpty || n.reminder != null)
@@ -89,7 +101,7 @@ class NoteCard extends StatelessWidget {
     final images = [for (final i in body.images) ?vault.findFile(n, i)];
     final title = n.title.isEmpty ? null : Text(n.title, style: context.text.titleMedium, maxLines: 3, overflow: TextOverflow.ellipsis);
     Widget text(String s, {int lines = 12}) => Padding(
-        padding: const EdgeInsets.only(top: 4), child: Text(s, style: context.text.bodyLarge, maxLines: lines, overflow: TextOverflow.ellipsis));
+        padding: const EdgeInsets.only(top: 4), child: LinkedText(s, style: context.text.bodyLarge, maxLines: lines, overflow: TextOverflow.ellipsis));
     return [
       if (n.type == NoteType.clip)
         _ClipView(note: n, images: images)
@@ -104,7 +116,7 @@ class NoteCard extends StatelessWidget {
       if (n.transcript.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 6),
-          child: Text(n.transcript, maxLines: 6, overflow: TextOverflow.ellipsis, style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant)),
+          child: LinkedText(n.transcript, maxLines: 6, overflow: TextOverflow.ellipsis, style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant)),
         ),
       if (n.tasks.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: TaskList(note: n, max: 8)),
     ];
@@ -204,7 +216,7 @@ class _ClipView extends StatelessWidget {
     final n = note, c = context.colors, url = Uri.tryParse(n.source ?? '');
     final youtube = url != null && (url.host.contains('youtube') || url.host == 'youtu.be');
     // Plain words for the preview: the article itself opens on its own page.
-    final words = n.bodyParts.text
+    final words = plainLinks(n.bodyParts.text)
         .replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]+\)'), (m) => m[1]!)
         .replaceAll(RegExp(r'^[#>\-|* ]+', multiLine: true), '')
         .replaceAll(RegExp(r'[*`]{1,2}'), '')
@@ -365,7 +377,7 @@ class TaskRow extends StatelessWidget {
         Checkbox(value: task.done, onChanged: (_) => toggle(), semanticLabel: task.text),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(task.text,
+            LinkedText(task.text,
                 style: context.text.bodyLarge?.copyWith(decoration: task.done ? TextDecoration.lineThrough : null, color: task.done ? c.onSurfaceVariant : null)),
             if (task.due != null)
               Text(whenLabel(task.due!, DateTime.now()),

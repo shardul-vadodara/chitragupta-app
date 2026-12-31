@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:permission_handler/permission_handler.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import '../data/store.dart';
 import '../services/native.dart';
@@ -125,6 +126,21 @@ class _SettingsPageState extends State<SettingsPage> {
                   onTap: () async {
                     final ok = await attempt(context, 'Adding the widget', Native.addWidget);
                     if (ok == false && context.mounted) context.say('Hold an empty spot on the home screen, choose Widgets, then Chitragupta');
+                  }),
+            ],
+            if (isPhone) ...[
+              heading('Web clipper'),
+              ListTile(
+                  leading: const Icon(Icons.logout),
+                  title: const Text('Sign out of all sites'),
+                  subtitle: const Text('Forgets where you signed in while using “Open and clip”'),
+                  onTap: () async {
+                    final ok = await attempt(context, 'Signing out', () async {
+                      await WebViewCookieManager().clearCookies();
+                      await WebViewController().clearLocalStorage();
+                      return true;
+                    });
+                    if (ok == true && context.mounted) context.say('Signed out of every site');
                   }),
             ],
             heading('Transcription'),

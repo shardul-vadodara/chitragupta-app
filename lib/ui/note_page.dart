@@ -5,13 +5,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/dates.dart';
+import '../core/links.dart';
 import '../core/note.dart';
 import '../core/tasks.dart';
 import '../core/threads.dart';
 import '../data/store.dart';
 import '../data/vault.dart';
+import '../services/native.dart';
+import 'clip_page.dart';
 import 'file_sheet.dart';
 import 'media.dart';
+import 'mentions.dart';
 import 'note_card.dart';
 import 'scope.dart';
 import 'stream_page.dart';
@@ -38,7 +42,7 @@ class NotePage extends StatefulWidget {
 class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
   late final Store _store = context.readStore;
   late ScaffoldMessengerState _messenger;
-  final _title = TextEditingController(), _body = TextEditingController(), _transcript = TextEditingController(), _newTask = TextEditingController();
+  final _title = TextEditingController(), _body = LinkController(), _transcript = LinkController(), _newTask = TextEditingController();
   final _taskFocus = FocusNode();
   Timer? _soon;
   // As last saved: what differs from these was typed here.
@@ -191,7 +195,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
     final body = n.bodyParts, vault = store.vault!, work = store.work[n.stem];
     final images = [for (final i in body.images) ?vault.findFile(n, i)];
     final clip = n.type == NoteType.clip && !_editClip, plain = _plain(n);
-    final replies = store.repliesTo(n);
+    final replies = store.repliesTo(n), mentions = store.mentionsOfNote(n);
     InputDecoration bare(String hint) => InputDecoration(hintText: hint, border: InputBorder.none, isDense: true, contentPadding: const EdgeInsets.symmetric(vertical: 6));
     Widget heading(String s) => Padding(padding: const EdgeInsets.only(top: 22, bottom: 4), child: Text(s, style: context.text.titleSmall?.copyWith(color: c.primary)));
     return Scaffold(
@@ -207,6 +211,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
             itemBuilder: (_) => [
               if (n.type == NoteType.clip) PopupMenuItem(value: 'edit', child: Text(_editClip ? 'Show as article' : 'Edit text')),
               if (n.type == NoteType.clip) const PopupMenuItem(value: 'reload', child: Text('Read the page again')),
+              if (n.type == NoteType.clip && isPhone) const PopupMenuItem(value: 'open', child: Text('Open and clip')),
               const PopupMenuItem(value: 'attach', child: Text('Attach files')),
               const PopupMenuItem(value: 'share', child: Text('Share')),
               if (n.hasMedia) CheckedPopupMenuItem(value: 'private', checked: n.excludeFromAi, child: const Text('Never transcribe')),
@@ -222,7 +227,10 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
                   setState(() => _editClip = !_editClip);
                 case 'reload':
                   store.work.remove(n.stem);
-                  await store.clip(now);
+                  final undo = await store.clip(now);
+                  if (undo != null) sayOn(_messenger, 'The page was read again', action: 'Undo', onAction: undo);
+                case 'open':
+                  await openAndClip(context, now);
                 case 'attach':
                   final f = await attempt(context, 'Choosing files', pickPaths);
                   if (f != null && f.isNotEmpty && context.mounted) await attempt(context, 'Attaching', () => store.attach(now, f));
@@ -243,6 +251,8 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
+          child: Column(children: [
+            Expanded(
           child: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 48), children: [
             for (final r in n.refs)
               Quote(stem: r),
@@ -292,6 +302,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
                   style: context.text.bodyLarge,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: bare(images.isNotEmpty && plain ? 'Caption' : 'Write something')),
+              LinkChips(text: body.text),
             ],
             if (n.tasks.isNotEmpty) heading('Tasks'),
             for (final t in n.tasks)
@@ -321,18 +332,30 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
             if (n.transcript.isNotEmpty) ...[
               heading('Transcript'),
               TextField(controller: _transcript, maxLines: null, style: context.text.bodyLarge, decoration: bare('')),
+              LinkChips(text: n.transcript),
             ],
             if (replies.isNotEmpty) ...[
               heading(replies.length == 1 ? '1 reply' : '${replies.length} replies'),
               for (final r in replies)
                 Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => openNote(context, r), child: NoteCard(note: r))),
             ],
+            if (mentions.isNotEmpty) ...[
+              heading('Mentioned in ${mentions.length} ${mentions.length == 1 ? 'note' : 'notes'}'),
+              for (final r in mentions)
+                Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => openNote(context, r), child: NoteCard(note: r))),
+            ],
+          ]),
+            ),
+            for (final field in [_body, _transcript]) Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: MentionHints(controller: field, except: n.stem)),
           ]),
         ),
       ),
     );
   }
 }
+
+// Links to notes, passing over code.
+final _words = RegExp(r'```[\s\S]*?```|`[^`\n]*`|\[\[[^\[\]\n]+\]\]');
 
 /// A clipped page, laid out for reading, with its pictures from the vault.
 class Article extends StatelessWidget {
@@ -342,11 +365,16 @@ class Article extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final vault = context.readStore.vault!, c = context.colors;
-    final data = note.body.replaceAllMapped(RegExp(r'!\[\[([^\]\n|]+)(?:\|[^\]\n]*)?\]\]'), (m) => '![](${Uri.encodeComponent(m[1]!)})');
+    final data = note.body.replaceAllMapped(RegExp(r'!\[\[([^\]\n|]+)(?:\|[^\]\n]*)?\]\]'), (m) => '![](${Uri.encodeComponent(m[1]!)})')
+        .replaceAllMapped(_words, (m) => m[0]!.startsWith('[[') ? switch (textLinks(m[0]!).firstOrNull) { final l? => '[${l.label}](wiki:${Uri.encodeComponent(l.target)})', null => m[0]! } : m[0]!);
     return SelectionArea(
       child: MarkdownBody(
         data: data,
-        onTapLink: (_, href, _) => href == null ? null : openUrl(context, href),
+        onTapLink: (_, href, _) => switch (href) {
+          null => null,
+          _ when href.startsWith('wiki:') => followLink(context, Uri.decodeComponent(href.substring(5))),
+          _ => openUrl(context, href),
+        },
         imageBuilder: (uri, _, alt) {
           // Pictures come from the vault only: reading a clip sends nothing out.
           final path = uri.hasScheme ? null : vault.findFile(note, Uri.decodeComponent('$uri'));

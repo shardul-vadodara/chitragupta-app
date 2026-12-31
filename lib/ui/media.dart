@@ -9,6 +9,7 @@ import '../core/note.dart';
 import '../core/threads.dart';
 import '../data/store.dart';
 import '../services/native.dart';
+import 'mentions.dart';
 import 'scope.dart';
 
 bool isImage(String path) => imageExtensions.contains(Store.extensionOf(path));
@@ -181,7 +182,7 @@ class MediaPreviewPage extends StatefulWidget {
 }
 
 class _MediaPreviewPageState extends State<MediaPreviewPage> {
-  late final _caption = TextEditingController(text: widget.caption);
+  late final _caption = LinkController(text: widget.caption);
   late final _paths = [...widget.paths];
   int _at = 0;
   bool _saving = false;
@@ -259,6 +260,7 @@ class _MediaPreviewPageState extends State<MediaPreviewPage> {
                 ),
               ),
             ),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: MentionHints(controller: _caption)),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
             child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [

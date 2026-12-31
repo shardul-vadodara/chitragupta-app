@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../core/dates.dart';
+import '../core/filter.dart';
 import '../core/habit.dart';
 import '../core/links.dart';
 import '../core/note.dart';
@@ -40,6 +41,10 @@ class Store extends ChangeNotifier {
   var _started = <ThreadId, DateTime>{};
   var _pins = <String>{};
   var _closed = <String>{};
+  List<SavedView> views = [];
+
+  /// Clips of which only a summary could be read, by stem.
+  final thin = <String>{};
 
   /// What is happening to a note in the background, by stem; an error stays
   /// until it is tried again.
@@ -51,6 +56,7 @@ class Store extends ChangeNotifier {
   List<Thread>? _threads;
   Map<String, Note>? _byStem;
   Map<String, List<Note>>? _replies;
+  Map<String, List<Note>>? _mentions;
   List<String>? _tags;
 
   /// Every note, newest first, archived ones included.
@@ -76,6 +82,31 @@ class Store extends ChangeNotifier {
     return _replies![n.stem.toLowerCase()] ?? const [];
   }
 
+  List<Note> _mentioning(String name) {
+    if (_mentions == null) {
+      _mentions = {};
+      for (final x in notes) {
+        for (final m in x.mentions) {
+          (_mentions![m] ??= []).add(x);
+        }
+      }
+    }
+    return _mentions![name.toLowerCase()] ?? const [];
+  }
+
+  /// Notes whose words mention [id] but are filed elsewhere, newest first.
+  List<Note> mentionsOf(ThreadId id) => [for (final n in _mentioning(id.name)) if (!id.holds(n)) n];
+
+  /// Notes whose words mention [n], other than its replies, newest first.
+  List<Note> mentionsOfNote(Note n) => [for (final x in _mentioning(n.stem)) if (x != n && !x.refs.any((r) => r.toLowerCase() == n.stem.toLowerCase())) x];
+
+  /// What a link in running text leads to: a note, or a thread that exists.
+  ({Note? note, ThreadId? thread}) follow(String target) {
+    if (byStem(target) case final n?) return (note: n, thread: null);
+    final name = ThreadId(ThreadKind.person, target).name.toLowerCase();
+    return (note: null, thread: threads.map((t) => t.id).where((t) => t.name.toLowerCase() == name).firstOrNull);
+  }
+
   /// Every tag in the vault, most used first.
   List<String> get tags {
     if (_tags != null) return _tags!;
@@ -92,12 +123,18 @@ class Store extends ChangeNotifier {
       });
   }
 
+  /// Notes that [f] lets through, newest first.
+  List<Note> find(NoteFilter f) {
+    final now = DateTime.now();
+    return notes.where((n) => f.matches(n, now)).toList();
+  }
+
   Thread threadOf(ThreadId id) => threads.where((t) => t.id == id).firstOrNull ?? Thread(id, []);
 
   void _changed() {
     _notes = _threads = _tags = null;
     _byStem = null;
-    _replies = null;
+    _replies = _mentions = null;
     notifyListeners();
     _remind();
   }
@@ -139,6 +176,7 @@ class Store extends ChangeNotifier {
     loaded = false;
     _files = {};
     habits = [];
+    views = [];
     _changed();
   }
 
@@ -153,6 +191,7 @@ class Store extends ChangeNotifier {
           _started = await v.loadStarted();
           _pins = await v.loadKeys('pinned.json');
           _closed = await v.loadKeys('closed.json');
+          views = await v.loadViews();
           _files = files;
           habits = _sortHabits(list);
           error = null;
@@ -417,6 +456,17 @@ class Store extends ChangeNotifier {
         _changed();
       });
 
+  /// Keeps [view], in place of the one named [was] if given.
+  Future<void> saveView(SavedView view, {String? was}) => _inTurn(() async {
+        views = await vault!.saveView(view, was: was);
+        _changed();
+      });
+
+  Future<void> removeView(SavedView view) => _inTurn(() async {
+        views = await vault!.saveView(null, was: view.name);
+        _changed();
+      });
+
   // --- Background work ---
 
   void _work(Note n, String? text, {bool failed = false}) {
@@ -425,43 +475,107 @@ class Store extends ChangeNotifier {
   }
 
   /// Reads the page a clip points at into the note. The link itself is
-  /// already saved, so nothing is lost if this fails.
-  Future<void> clip(Note n) async {
+  /// already saved, so nothing is lost if this fails. The result undoes it.
+  Future<Future<void> Function()?> clip(Note n) async {
     final url = Uri.tryParse(n.source ?? '');
-    if (url == null || work[n.stem]?.failed == false) return;
+    if (url == null || work[n.stem]?.failed == false) return null;
     _work(n, 'Reading the page…');
-    var made = <String>[];
     try {
       final c = await clipper.clip(url);
-      made = c.images;
       if (c.title.isEmpty && c.markdown.isEmpty) {
         _work(n, 'No preview available. The link is saved', failed: true);
-        return;
+        return null;
       }
-      await _inTurn(() async {
-        final now = byStem(n.stem) ?? n;
-        final names = await vault!.attachTo(now, c.images);
-        final text = c.markdown.replaceAllMapped(RegExp(r'⟦img:(\d+)⟧'), (m) => Vault.embed(names[int.parse(m[1]!)]));
-        _put(await vault!.update(now, (x) {
-          if (x.title.isEmpty || x.title == x.source) x.title = c.title;
-          if (c.site.isNotEmpty) x.site = c.site;
-          if (c.author.isNotEmpty) x.author = c.author;
-          // What was written with the link stays above the page; a bare
-          // link need not be repeated, as it is kept as the source.
-          final said = x.body.trim() == '$url' || x.body.trim() == x.source ? '' : x.body.trim();
-          x.body = [said, text].where((s) => s.isNotEmpty).join('\n\n');
-        }));
-        _changed();
-      });
+      // Reading again must not swap a whole article for a summary.
+      final had = byStem(n.stem) ?? n;
+      if (c.thin && had.clipNote != null && plainLinks(had.bodyParts.text).length > c.excerpt.length + had.clipNote!.length + 280) {
+        await _drop(c);
+        _work(n, 'Only a summary could be read now, so the note is unchanged', failed: true);
+        return null;
+      }
+      final undo = await _fill(n, c);
+      c.thin ? thin.add(n.stem) : thin.remove(n.stem);
       _work(n, null);
+      return undo;
     } catch (e) {
       debugPrint('Clip: $e');
       _work(n, 'The page could not be read. The link is saved', failed: true);
-    } finally {
-      for (final f in made) {
-        unawaited(File(f).delete().then((_) {}, onError: (_) {}));
-      }
+      return null;
     }
+  }
+
+  /// Puts a page open in the app's browser, or the part of it chosen, into
+  /// the note in place of what was read before. The result undoes it.
+  Future<Future<void> Function()> clipOpen(Note n, String page, Uri url, {String? selection}) async {
+    final c = await clipper.read(page, url, selection: selection);
+    if (c.markdown.isEmpty) {
+      await _drop(c);
+      throw const FormatException('there is no text here to save');
+    }
+    final undo = await _fill(n, c);
+    c.thin ? thin.add(n.stem) : thin.remove(n.stem);
+    _work(n, null);
+    return undo;
+  }
+
+  static Future<void> _drop(Clip c) async {
+    for (final f in c.images) {
+      await File(f).delete().then((_) {}, onError: (_) {});
+    }
+  }
+
+  Future<Future<void> Function()> _fill(Note n, Clip c) async {
+    try {
+      return await _inTurn(() async {
+        final now = byStem(n.stem) ?? n, moves = <(String, String)>[];
+        // Something may have been written into the page since it was read in.
+        if (now.clipNote != null) await vault!.keepCopy(now);
+        final names = await vault!.attachTo(now, c.images);
+        final text = c.markdown.replaceAllMapped(RegExp(r'⟦img:(\d+)⟧'), (m) => Vault.embed(names[int.parse(m[1]!)]));
+        late Note before;
+        var pictures = <String>[];
+        final after = await vault!.update(now, (x) {
+          before = Note(stem: x.stem, dir: x.dir, created: x.created, type: x.type, title: x.title, body: x.body, source: x.source, site: x.site, author: x.author, clipNote: x.clipNote);
+          pictures = [...x.bodyParts.images];
+          final said = _saidWith(x);
+          if (x.title.isEmpty || x.title == x.source) x.title = c.title;
+          if (c.site.isNotEmpty) x.site = c.site;
+          if (c.author.isNotEmpty) x.author = c.author;
+          x.source = '${c.url}';
+          x.clipNote = said;
+          x.body = [said, text].where((s) => s.isNotEmpty).join('\n\n');
+        });
+        moves.addAll(await vault!.trashUnused(after, pictures));
+        _put(after);
+        _changed();
+        return () => _inTurn(() async {
+              await vault!.restore(moves);
+              final back = await vault!.update(byStem(n.stem) ?? after, (x) => x
+                ..title = before.title
+                ..body = before.body
+                ..source = before.source
+                ..site = before.site
+                ..author = before.author
+                ..clipNote = before.clipNote);
+              await vault!.trashUnused(back, names);
+              _put(back);
+              _changed();
+            });
+      });
+    } finally {
+      await _drop(c);
+    }
+  }
+
+  /// What was written with the link, which stays above the page. A bare link
+  /// need not be repeated, as it is kept as the source.
+  static String _saidWith(Note x) {
+    final body = x.body.trim();
+    if (x.clipNote case final said?) return body.startsWith(said.trim()) ? said.trim() : '';
+    if (body == x.source || body == '${firstUrl(body)}') return '';
+    // Read in by an earlier version, which left no mark: a page took the bare link's place.
+    if (x.title.isNotEmpty && !body.contains('${x.source}')) return '';
+    return body;
   }
 
   Future<void> transcribe(Note n) async {

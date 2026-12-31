@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../core/dates.dart';
+import '../core/links.dart';
 import '../core/note.dart';
 import '../core/threads.dart';
 import '../data/store.dart';
@@ -19,7 +20,7 @@ import 'scope.dart';
 /// A conversation with yourself: notes oldest to newest, and the composer.
 /// The Inbox, every thread and "All notes" are this one screen.
 class StreamPage extends StatefulWidget {
-  const StreamPage({super.key, required this.title, required this.pick, this.thread, this.actions = const [], required this.empty, this.filing = false, this.composer = true, this.start, this.refs = const []});
+  const StreamPage({super.key, required this.title, required this.pick, this.thread, this.actions = const [], required this.empty, this.filing = false, this.composer = true, this.start, this.refs = const [], this.above});
   final Widget title;
   final List<Note> Function(Store) pick; // newest first
   final ThreadId? thread;
@@ -29,6 +30,7 @@ class StreamPage extends StatefulWidget {
   final bool composer;
   final ValueNotifier<Capture?>? start;
   final List<String> refs;
+  final Widget? above;
 
   @override
   State<StreamPage> createState() => _StreamPageState();
@@ -91,6 +93,7 @@ class _StreamPageState extends State<StreamPage> {
           child: ColoredBox(
             color: _dropping ? context.colors.primaryContainer : Colors.transparent,
             child: Column(children: [
+              ?widget.above,
               Expanded(
                 child: notes.isEmpty
                     ? widget.empty
@@ -225,9 +228,9 @@ class _StreamPageState extends State<StreamPage> {
 String plainText(Note n) => [
       if (n.title.isNotEmpty) n.title,
       if (n.source != null) n.source!,
-      if (n.type != NoteType.clip && n.bodyParts.text.isNotEmpty) n.bodyParts.text,
-      if (n.tasks.isNotEmpty) n.tasks.map((t) => '${t.done ? '☑' : '☐'} ${t.text}').join('\n'),
-      if (n.transcript.isNotEmpty) n.transcript,
+      if (n.type != NoteType.clip && n.bodyParts.text.isNotEmpty) plainLinks(n.bodyParts.text),
+      if (n.tasks.isNotEmpty) n.tasks.map((t) => '${t.done ? '☑' : '☐'} ${plainLinks(t.text)}').join('\n'),
+      if (n.transcript.isNotEmpty) plainLinks(n.transcript),
     ].join('\n');
 
 Future<void> shareNotes(Store store, List<Note> notes) async {

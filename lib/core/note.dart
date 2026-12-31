@@ -41,6 +41,7 @@ class Note {
     this.site,
     this.author,
     this.archivedFrom,
+    this.clipNote,
     this.excludeFromAi = false,
     this.tasks = const [],
     this.raw,
@@ -66,6 +67,7 @@ class Note {
   String? site;
   String? author;
   String? archivedFrom;
+  String? clipNote; // what was written with a link, once the page is read in below it
   bool excludeFromAi; // never sent for transcription
   List<Task> tasks;
   final String? raw; // the file as last read
@@ -80,10 +82,10 @@ class Note {
   String get label {
     if (title.isNotEmpty) return title;
     for (final t in [bodyParts.text, transcript]) {
-      final line = t.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).firstOrNull;
+      final line = plainLinks(t).split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).firstOrNull;
       if (line != null) return line;
     }
-    if (tasks.isNotEmpty) return tasks.first.text;
+    if (tasks.isNotEmpty) return plainLinks(tasks.first.text);
     return switch (type) {
       NoteType.voice => 'Voice note${duration == null ? '' : ' · ${formatDuration(duration!)}'}',
       NoteType.video => 'Video',
@@ -91,6 +93,20 @@ class Note {
       NoteType.document => bodyParts.files.firstOrNull ?? 'Document',
       _ => source ?? 'Note',
     };
+  }
+
+  Set<String>? _mentions;
+  String? _mentionsOf;
+
+  /// What the words of this note link to, in lower case: the names of people,
+  /// projects and events, or the stems of notes.
+  Set<String> get mentions {
+    final text = [body, transcript, for (final t in tasks) t.text].join('\n');
+    if (_mentions == null || _mentionsOf != text) {
+      _mentionsOf = text;
+      _mentions = {for (final l in textLinks(text)) l.target.toLowerCase()};
+    }
+    return _mentions!;
   }
 
   BodyParts? _parts;
@@ -106,7 +122,8 @@ class Note {
   }
 
   bool matches(String query) {
-    final words = query.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    final words = query.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return true;
     final hay = [
       title, body, transcript, source ?? '', author ?? '', project ?? '', event ?? '', ...people, //
       for (final t in tags) '#$t',
@@ -202,6 +219,7 @@ Note? parseNote(String text, {required String dir, required String stem, require
     site: _opt(v['site']),
     author: _opt(v['author']),
     archivedFrom: v['archived_from']?.toString(),
+    clipNote: v['clip_note']?.toString(),
     excludeFromAi: v['exclude_ai'] == true,
     tasks: parseTasks(_read(body, 'Tasks')),
     raw: text,
@@ -251,6 +269,7 @@ String renderNote(Note n) {
   put('author', was.author, n.author, () => one('author', n.author));
   put('archived_from', was.archivedFrom, n.archivedFrom,
       () => n.archivedFrom == null ? null : ['archived_from: ${jsonEncode(n.archivedFrom)}']);
+  put('clip_note', was.clipNote, n.clipNote, () => n.clipNote == null ? null : ['clip_note: ${jsonEncode(n.clipNote)}']);
   put('exclude_ai', was.excludeFromAi, n.excludeFromAi, () => n.excludeFromAi ? ['exclude_ai: true'] : null);
 
   if (was.body != n.body.trim()) {

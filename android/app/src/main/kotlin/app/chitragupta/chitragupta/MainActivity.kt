@@ -16,6 +16,7 @@ import androidx.core.content.IntentCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugins.webviewflutter.WebViewFlutterAndroidExternalApi
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -58,6 +59,11 @@ class MainActivity : FlutterActivity() {
                     "releaseMicrophone" -> {
                         Recordings.inApp = false
                         result.success(null)
+                    }
+                    // Answered only if the page dies.
+                    "pageDied" -> {
+                        val view = WebViewFlutterAndroidExternalApi.getWebView(flutterEngine, (call.arguments as Number).toLong())
+                        if (view != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) SafeWebClient.guard(view) { result.success(null) }
                     }
                     "addWidget" -> result.success(addWidget())
                     "open" -> result.success(open(call.arguments as String))

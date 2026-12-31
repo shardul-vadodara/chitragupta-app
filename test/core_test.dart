@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:chitragupta/core/filter.dart';
 import 'package:chitragupta/core/habit.dart';
 import 'package:chitragupta/core/links.dart';
 import 'package:chitragupta/core/note.dart';
@@ -118,6 +121,46 @@ void main() {
     expect(linkNames(['[[A|x]]', '[[B#h]]']), ['A', 'B']);
     expect(firstUrl('see https://youtu.be/dQw4w9WgXcQ?si=1).')!.host, 'youtu.be');
     expect(firstUrl('nothing'), isNull);
+  });
+
+  test('links in running text', () {
+    const t = 'Ask [[Ravi]] and [[TN 1|the quote]], see [[Book/Notes#Part]], ![[p.png]] [[deck.pdf]]';
+    expect(textLinks(t).map((l) => (l.target, l.label, t.substring(l.labelStart, l.labelStart + l.label.length))),
+        [('Ravi', 'Ravi', 'Ravi'), ('TN 1', 'the quote', 'the quote'), ('Notes', 'Book/Notes', 'Book/Notes')]);
+    expect(plainLinks('Ask [[Ravi]] about [[TN 1|it]].'), 'Ask Ravi about it.');
+    expect(noteLink('TN 1', 'a [b] | c'), '[[TN 1|a b c]]');
+    final n = parseNote('---\ntype: text\n---\n## Note\nAsk [[રવિ]] today\n', dir: 'd', stem: 's', fallback: DateTime(2026))!;
+    expect((n.mentions.single, n.label), ('રવિ', 'Ask રવિ today'));
+  });
+
+  group('filters', () {
+    final now = DateTime(2026, 12, 31, 9);
+    Note at(DateTime d, {NoteType type = NoteType.text, List<String> people = const [], String? project, String body = '', List<String> tags = const []}) =>
+        Note(stem: 's', dir: 'd', created: d, type: type, people: people, project: project, body: body, tags: tags);
+    final ravi = ThreadId(ThreadKind.person, 'Ravi'), book = ThreadId(ThreadKind.project, 'Book');
+
+    test('every condition narrows', () {
+      final f = NoteFilter(threads: {ravi, book}, tags: {'Work'}, days: 30, types: {NoteType.voice});
+      Note n({List<String> people = const ['ravi'], String body = '#work', int day = 2, NoteType type = NoteType.voice}) => at(DateTime(2026, 12, day), type: type, people: people, project: 'Book', body: body);
+      expect(f.matches(n(), now), isTrue);
+      expect(f.matches(n(people: []), now), isFalse);
+      expect(f.matches(n(body: ''), now), isFalse);
+      expect(f.matches(n(day: 1), now), isFalse, reason: 'thirty days, today included, begin on the 2nd');
+      expect(f.matches(n(type: NoteType.text), now), isFalse);
+    });
+
+    test('both ends of a range count', () {
+      final f = NoteFilter(from: DateTime(2026, 3, 4), to: DateTime(2026, 3, 5));
+      expect([3, 4, 5, 6].map((d) => f.matches(at(DateTime(2026, 3, d, 23, 59)), now)), [false, true, true, false]);
+    });
+
+    test('come back from the file as they were', () {
+      final f = NoteFilter(words: 'quote', threads: {ravi}, tags: {'છાપકામ'}, from: DateTime(2026, 1, 2), starred: true, types: {NoteType.photo, NoteType.video});
+      final back = NoteFilter.parse(jsonDecode(jsonEncode(f.toJson())) as Map);
+      expect(back.toJson(), f.toJson());
+      expect(back.describe(), 'Ravi · #છાપકામ · Photos and videos · Starred · Since 2 Jan 2026 · “quote”');
+      expect(const NoteFilter().isEmpty && !f.isEmpty, isTrue);
+    });
   });
 
   test('threads: inbox until filed, several people, finished last', () {
