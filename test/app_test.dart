@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:chitragupta/core/dates.dart';
@@ -201,6 +202,34 @@ void main() {
         'chitragupta/native', const StandardMethodCodec().encodeMethodCall(const MethodCall('shared')), (_) {});
     await settle(t);
     expect(t.testTextInput.isVisible, isTrue);
+  });
+
+  testWidgets('an unanswered microphone question does not hold up what comes next', (t) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const recorder = MethodChannel('com.llfbandit.record/messages');
+    var asked = false;
+    messenger.setMockMethodCallHandler(recorder, (c) async {
+      if (c.method != 'hasPermission') return null;
+      asked = true;
+      return Completer<bool>().future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(recorder, null));
+    final waiting = ['microphone'];
+    messenger.setMockMethodCallHandler(const MethodChannel('chitragupta/native'), (c) async {
+      if (!c.method.startsWith('take')) return null;
+      if (c.method != 'takeShares' || waiting.isEmpty) return <Object?>[];
+      return [
+        {'action': waiting.removeAt(0)}
+      ];
+    });
+    await open(t);
+    expect(asked, isTrue);
+    expect(find.text('Note or link'), findsNothing);
+
+    waiting.add('write');
+    await messenger.handlePlatformMessage('chitragupta/native', const StandardMethodCodec().encodeMethodCall(const MethodCall('shared')), (_) {});
+    await settle(t);
+    expect(find.text('Note or link'), findsOneWidget);
   });
 
   testWidgets('today: add tasks and tick one', (t) async {

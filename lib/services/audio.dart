@@ -10,6 +10,17 @@ import 'package:record/record.dart';
 import 'native.dart';
 import 'reminders.dart';
 
+/// Asks for the microphone if need be. The recorder asks, not permission_handler,
+/// which never answers when Android cancels the question.
+Future<bool> microphoneAllowed() async {
+  final rec = AudioRecorder();
+  try {
+    return await rec.hasPermission();
+  } finally {
+    await rec.dispose();
+  }
+}
+
 /// One recording at a time, for the whole app.
 class RecorderModel extends ChangeNotifier {
   RecorderModel(this._notifier);

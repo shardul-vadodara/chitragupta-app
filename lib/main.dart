@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import 'core/note.dart';
 import 'data/store.dart';
@@ -150,12 +149,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
-  /// A button on the widget.
-  Future<void> _widget(String what) async {
-    if (what == 'microphone') {
-      final ok = await Permission.microphone.request().isGranted;
-      await _store.notifier.askPermission();
+  Future<void> _allowMicrophone() async {
+    try {
+      final ok = await microphoneAllowed();
       if (mounted) context.say(ok ? 'Ready. The widget can record now' : 'Allow the microphone to record voice notes');
+      if (ok) await _store.notifier.askPermission(); // to show Stop while it records
+    } on PlatformException catch (e) {
+      debugPrint('Microphone: $e');
+    }
+  }
+
+  /// A button on the widget.
+  void _widget(String what) {
+    if (what == 'microphone') {
+      unawaited(_allowMicrophone());
       return;
     }
     Navigator.of(context).popUntil((r) => r.isFirst);
@@ -202,7 +209,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         for (final s in shares) {
           if (!mounted) return;
           if (s.action case final what?) {
-            await _widget(what);
+            _widget(what); // not awaited: a question left unanswered must not hold up what is shared next
             continue;
           }
           if (s.failed > 0) context.say(s.failed == 1 ? 'One shared file could not be read' : '${s.failed} shared files could not be read');
