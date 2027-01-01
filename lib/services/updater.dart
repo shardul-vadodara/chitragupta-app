@@ -47,15 +47,19 @@ class Updater extends ChangeNotifier {
   /// Downloaded, and waiting for Install.
   bool get ready => _file != null;
 
-  /// Once a day, quietly: having no connection is no news.
+  /// Once a day, quietly: having no connection is no news. One already known
+  /// of is looked up again each time the app starts, as its checksum is needed.
   Future<void> daily() async {
     if (_file == null && progress == null) {
       // What the last update was unpacked from.
       await Directory(p.join(tempDir, 'update')).delete(recursive: true).then((_) {}, onError: (_) {});
     }
     final last = settings.updatesChecked, now = DateTime.now();
-    if (!settings.checkUpdates || (last != null && now.difference(last).inHours.abs() < 24)) return;
+    if (!settings.checkUpdates) return;
     try {
+      installed ??= await Native.version();
+      final known = found == null && settings.newest != null && installed != null && isNewer(settings.newest!, installed!);
+      if (!known && last != null && now.difference(last).inHours.abs() < 24) return;
       await check();
     } catch (e) {
       debugPrint('Update: $e');
@@ -75,6 +79,7 @@ class Updater extends ChangeNotifier {
     final newer = fresh != null && isNewer(fresh.version, now) ? fresh : null;
     if (newer?.sha256 != found?.sha256) _file = null;
     found = newer;
+    settings.newest = newer?.version;
     notifyListeners();
     return found;
   }

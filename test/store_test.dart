@@ -590,6 +590,9 @@ void main() {
       await u.daily();
       expect(asked, hasLength(1));
       expect((u.found!.version, u.ready), ('1.10.0', false));
+      final again = Updater(settings: h.store.settings, tempDir: '${h.dir.path}/.cache', client: MockClient((_) async => http.Response(jsonEncode(release('v1.10.0')), 200)), installed: '1.9.2', phone: true);
+      await again.daily();
+      expect(again.found, isNotNull, reason: 'still offered after a restart the same day');
       await u.download();
       expect((u.ready, u.progress), (true, null));
       expect(File('${h.dir.path}/.cache/update/chitragupta-1.10.0.apk').readAsBytesSync(), file);

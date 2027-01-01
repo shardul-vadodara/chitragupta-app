@@ -48,6 +48,10 @@ class Settings {
   DateTime? get updatesChecked => DateTime.tryParse(_prefs.getString('updates_checked') ?? '');
   set updatesChecked(DateTime? v) => v == null ? _prefs.remove('updates_checked') : _prefs.setString('updates_checked', isoSecond(v));
 
+  /// The newest version seen, so that it is offered again after a restart.
+  String? get newest => _prefs.getString('newest_version');
+  set newest(String? v) => v == null ? _prefs.remove('newest_version') : _prefs.setString('newest_version', v);
+
   /// Windows: Ctrl+Alt+N from any program, which needs the app to stay near the clock.
   bool get quickKey => _prefs.getBool('quick_key') ?? true;
   set quickKey(bool v) => _prefs.setBool('quick_key', v);
