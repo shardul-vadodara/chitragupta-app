@@ -215,6 +215,16 @@ class Vault {
     return names;
   }
 
+  /// Gives [n], which has none, its own recording.
+  Future<Note> addRecording(Note n, String file, Duration? length) async {
+    var ext = p.extension(file).replaceFirst('.', '').toLowerCase();
+    if (!mediaExtensions.contains(ext)) ext = 'm4a';
+    final to = '${n.dir}/${n.stem}.$ext';
+    if (await File(to).exists()) throw FileSystemException('A file of this name is already there', to);
+    await File(file).copy(to);
+    return update((await read(n.path, ext))?.note ?? n, (x) => x.duration = length);
+  }
+
   Future<bool> _pictureTaken(Note n, int i) async {
     for (final x in imageExtensions) {
       if (await File('${n.dir}/${n.stem} $i.$x').exists()) return true;

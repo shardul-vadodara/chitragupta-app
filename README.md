@@ -6,12 +6,15 @@ Speak it, write it, share it. A second brain for Android and Windows that keeps 
 - **Copy and paste**: paste a photo, a screenshot or a copied file wherever you write: from the keyboard, the long-press menu, **+** or Ctrl+V. Open a photo to copy it out.
 - **Links**: YouTube links get their title, channel and picture. Articles are clipped as Markdown with their pictures. On Android, a page that needs a sign-in can be opened in the app and saved whole, or only the part you select.
 - **Quick capture** (Android): a home-screen widget and a Quick Settings tile record without opening the app, even with the screen locked. Add the widget from Settings.
-- **Transcripts**: recordings are transcribed by [Sarvam](https://www.sarvam.ai) with your own API key.
+- **Quick capture** (Windows): Ctrl+Alt+N opens a small window over any program to type, paste or speak. Once closed, the app stays near the clock so that this works. Turn it off in Settings.
+- **Transcripts**: recordings are transcribed by [Sarvam](https://www.sarvam.ai) with your own API key. It can also suggest the tasks you spoke of, which you add or dismiss one by one.
 - **File**: give notes a project, people, an event, tags or a reminder, one at a time or many together.
 - **Converse**: each project, person and event is a thread. Swipe a note to reply to it, or choose several and reply to them all.
 - **Mention**: type `@` to link a person, project, event or note. Each shows where it is mentioned. Links typed in Obsidian count too.
 - **Views**: narrow a search by thread, tag, date or kind, and save it to the top of Threads.
 - **Today**: the day's tasks, what is due, and your habits.
+- **Meetings and calls**: plan one from **+** or the calendar, with a reminder and a button to join or call. What you write or record for it stays in its note.
+- **Repeat**: tasks and reminders can come back daily, on chosen weekdays, monthly or yearly.
 - **Templates**: save any note as a template and start new ones from it. Files in the vault's `Templates` folder work too, with `{{date}}`, `{{time}}` and `{{title}}`.
 - **Calendar**: tap the date on Today to see any day's notes, what is due and habits.
 - **Habits**: tick, count or avoid, with streaks and a month view. Write about any day, past days too, with photos or a recording.
@@ -20,14 +23,18 @@ Speak it, write it, share it. A second brain for Android and Windows that keeps 
 
 Get the latest build from **Releases**.
 
-- **Android** (8 or newer): open the APK. For automatic updates, add this repository's address to [Obtainium](https://github.com/ImranR98/Obtainium). The app asks for "All files access" because your vault is an ordinary folder that other apps use too.
+- **Android** (8 or newer): open the APK. The app asks for "All files access" because your vault is an ordinary folder that other apps use too.
 - **Windows**: unzip anywhere and run `chitragupta.exe`. Windows may warn that the app is unsigned: choose *More info*, then *Run anyway*.
+
+The app looks for a new version once a day and shows *Update* on Today. Android asks you to allow this the first time. Notes are not touched.
 
 On first run, choose your vault. Notes are kept in its `Chitragupta` folder; one that is already there is used as it is.
 
 ## What leaves your device
 
-- Recordings go to Sarvam only if you add a key. You can switch off automatic transcription, or mark a note *Never transcribe*.
+- Recordings go to Sarvam only if you add a key. You can switch off automatic transcription, or mark a note *Never send to Sarvam*.
+- Suggesting tasks sends the transcript, and what you wrote with it, to Sarvam. This happens after each transcription unless you turn off *Suggest tasks*, or when you choose *Find tasks* on a note.
+- Once a day the app asks GitHub for its latest version. Turn off *Check for updates* to stop this.
 - Saving a link fetches that page and its pictures.
 - *Open and clip* shows the page as a browser does, so the site can set cookies and run its scripts. *Sign out of all sites* in Settings clears them.
 
@@ -35,7 +42,7 @@ Nothing else is sent. There are no analytics. The API key is stored encrypted on
 
 ## Files
 
-A note is a `.md` file: YAML frontmatter, then `## Context` (or `## Note`), `## Tasks` and `## Transcript`. A recording sits beside its note under the same name. Habits are one file each. Saved views are in `views.json`. Edit anything in Obsidian: properties and headings that the app does not know are left alone.
+A note is a `.md` file: YAML frontmatter, then `## Context` (or `## Note`), `## Tasks` and `## Transcript`. A recording sits beside its note under the same name. A repeating task is written `- [ ] Water plants 🔁 every week on Monday ⏰ 2027-01-04 09:00`, with the words the Obsidian Tasks plugin uses. A meeting is a note with `meeting` properties. Habits are one file each. Saved views are in `views.json`. Edit anything in Obsidian: properties and headings that the app does not know are left alone.
 
 ## Build
 

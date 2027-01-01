@@ -43,9 +43,16 @@ class PlatformNotifier extends Notifier {
             windows: WindowsInitializationSettings(
                 appName: 'Chitragupta', appUserModelId: 'app.chitragupta.chitragupta', guid: '7b1f4c52-3e0a-4a58-9d1c-52c8e6a4f3b7'),
           ),
-          onDidReceiveNotificationResponse: (r) => onOpen?.call(r.payload ?? ''),
+          onDidReceiveNotificationResponse: (r) => onOpen?.call(_answer(r)),
         );
       }();
+
+  /// `join:` and the stem when the button was pressed. Windows gives the button's own
+  /// words as the payload; Android gives its id beside it.
+  static String _answer(NotificationResponse? r) {
+    final payload = r?.payload ?? '';
+    return r?.actionId == 'join' ? 'join:${payload.split(':').skip(1).join(':')}' : payload;
+  }
 
   AndroidFlutterLocalNotificationsPlugin? get _android =>
       _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
@@ -60,14 +67,14 @@ class PlatformNotifier extends Notifier {
   Future<String?> launchedFrom() async {
     await _init();
     final d = await _plugin.getNotificationAppLaunchDetails();
-    return d?.didNotificationLaunchApp ?? false ? d?.notificationResponse?.payload : null;
+    return d?.didNotificationLaunchApp ?? false ? _answer(d?.notificationResponse) : null;
   }
 
   String? _last;
 
   @override
   Future<void> sync(List<PendingReminder> wanted) async {
-    final signature = wanted.map((r) => '${r.id}|${r.title}|${r.body}|${r.at}').join('\n');
+    final signature = wanted.map((r) => '${r.id}|${r.title}|${r.body}|${r.at}|${r.button}').join('\n');
     if (signature == _last) return;
     try {
       await _init();
@@ -77,7 +84,7 @@ class PlatformNotifier extends Notifier {
       }
       final exact = await _android?.canScheduleExactNotifications() ?? false;
       for (final r in wanted) {
-        final habit = r.payload.startsWith('habit:');
+        final habit = r.payload.startsWith('habit:'), join = 'join:${r.payload.split(':').skip(1).join(':')}';
         await _plugin.zonedSchedule(
           id: r.id,
           title: r.title,
@@ -87,8 +94,10 @@ class PlatformNotifier extends Notifier {
           scheduledDate: tz.TZDateTime.from(r.at.toUtc(), tz.UTC),
           notificationDetails: NotificationDetails(
             android: AndroidNotificationDetails(habit ? 'habits' : 'reminders', habit ? 'Habits' : 'Reminders',
-                importance: Importance.high, priority: Priority.high),
-            windows: const WindowsNotificationDetails(),
+                importance: Importance.high,
+                priority: Priority.high,
+                actions: [if (r.button case final b?) AndroidNotificationAction('join', b, showsUserInterface: true)]),
+            windows: WindowsNotificationDetails(actions: [if (r.button case final b?) WindowsAction(content: b, arguments: join)]),
           ),
           androidScheduleMode: exact ? AndroidScheduleMode.exactAllowWhileIdle : AndroidScheduleMode.inexactAllowWhileIdle,
         );

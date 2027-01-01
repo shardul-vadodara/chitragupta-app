@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/dates.dart';
 import '../core/links.dart';
 import '../core/note.dart';
+import '../core/repeat.dart';
 import '../core/threads.dart';
 import 'scope.dart';
 import 'theme.dart';
@@ -26,6 +27,7 @@ class _FileSheetState extends State<FileSheet> {
   late final _to = {if (_one) ...threadsOf(widget.notes.single)};
   late final _tags = {if (_one) ...widget.notes.single.tags};
   late DateTime? _when = _one ? widget.notes.single.reminder : null;
+  late Repeat? _repeat = _one ? widget.notes.single.repeat : null;
   bool _whenTouched = false, _busy = false;
 
   @override
@@ -60,7 +62,10 @@ class _FileSheetState extends State<FileSheet> {
         // With several notes the sheet adds to what each has.
         if (_one || _to.isNotEmpty) fileNote(n, _one ? _to : {...threadsOf(n).where((t) => t.kind == ThreadKind.person || !_to.any((x) => x.kind == t.kind)), ..._to});
         n.tags = _one ? _tags.toList() : {...n.tags, ..._tags}.toList();
-        if (_whenTouched) n.reminder = _when;
+        if (_whenTouched) {
+          n.reminder = _when;
+          n.repeat = _repeat;
+        }
       });
       return true;
     });
@@ -122,12 +127,14 @@ class _FileSheetState extends State<FileSheet> {
                 tileColor: c.surfaceContainerLowest,
                 leading: const Icon(Icons.notifications_none),
                 title: Text(_when == null ? 'No reminder' : whenLabel(_when!, DateTime.now())),
+                subtitle: _repeat == null ? null : Text(_repeat!.label),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () async {
-                  final w = await askWhen(context, current: _when);
+                  final w = await askWhen(context, current: _when, repeat: _repeat);
                   if (w != null && mounted) {
                     setState(() {
                       _when = w.at;
+                      _repeat = w.repeat;
                       _whenTouched = true;
                     });
                   }

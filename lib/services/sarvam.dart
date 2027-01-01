@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
+import '../core/suggest.dart';
+
 class TranscribeException implements Exception {
   TranscribeException(this.message);
   final String message;
@@ -55,9 +57,13 @@ class Sarvam {
   Map<String, String> get _auth => {'api-subscription-key': apiKey};
 
   Future<String> transcribe(File audio, {Duration? length}) async {
+    return _guarded(() => length != null && length.inSeconds < 29 ? _direct(audio) : _batch(audio));
+  }
+
+  Future<T> _guarded<T>(Future<T> Function() f) async {
     if (apiKey.isEmpty) throw TranscribeException('Add your Sarvam API key in Settings');
     try {
-      return length != null && length.inSeconds < 29 ? await _direct(audio) : await _batch(audio);
+      return await f();
     } on SocketException {
       throw TranscribeException('No connection to Sarvam');
     } on http.ClientException {
@@ -66,6 +72,42 @@ class Sarvam {
       throw TranscribeException('Sarvam took too long to answer');
     }
   }
+
+  static const chatModel = 'sarvam-105b';
+
+  /// The tasks spoken of in [text], which was said at [said].
+  Future<List<Suggestion>> tasksIn(String text, {required DateTime said, required DateTime now}) => _guarded(() async {
+        Future<http.Response> ask({required bool strict}) => _http
+            .post(Uri.parse('$_base/v1/chat/completions'),
+                headers: {..._auth, 'Content-Type': 'application/json'},
+                body: jsonEncode({
+                  'model': chatModel,
+                  'messages': [
+                    {'role': 'system', 'content': suggestionPrompt(said)},
+                    {'role': 'user', 'content': text.length > 24000 ? text.substring(0, 24000) : text},
+                  ],
+                  'temperature': 0.1,
+                  // Thinking is paid for and counts towards the limit; this needs none.
+                  'max_tokens': strict ? 2048 : 8192,
+                  if (strict) 'reasoning_effort': 'none',
+                  if (strict)
+                    'response_format': {
+                      'type': 'json_schema',
+                      'json_schema': {'name': 'tasks', 'strict': true, 'schema': suggestionSchema},
+                    },
+                }))
+            .timeout(const Duration(minutes: 2), onTimeout: _late);
+        var r = await ask(strict: true);
+        // A model without these options is asked again plainly.
+        if (r.statusCode == 400 || r.statusCode == 422) r = await ask(strict: false);
+        final choice = (_json(r)['choices'] as List?)?.firstOrNull;
+        final message = choice is Map ? choice['message'] : null;
+        try {
+          return parseSuggestions(message is Map ? '${message['content']}' : '', now);
+        } on FormatException {
+          throw TranscribeException('Sarvam sent an answer that could not be read');
+        }
+      });
 
   Map<String, dynamic> _json(http.Response r) {
     Object? j;

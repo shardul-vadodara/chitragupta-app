@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:chitragupta/core/suggest.dart';
+import 'package:chitragupta/core/repeat.dart';
+import 'package:chitragupta/core/meeting.dart';
 import 'package:chitragupta/core/filter.dart';
 import 'package:chitragupta/core/habit.dart';
 import 'package:chitragupta/core/links.dart';
@@ -243,5 +246,92 @@ void main() {
       expect(pendingReminders([n], [], now), hasLength(1));
       expect(pendingReminders([n..archivedFrom = 'x'], [], now), isEmpty);
     });
+  });
+
+  group('repeats', () {
+    final now = DateTime(2026, 12, 20, 12); // a Sunday
+    DateTime? next(String rule, DateTime from, [DateTime? at]) => Repeat.parse(rule)?.next(from, at ?? now);
+
+    test('fall on the right day', () {
+      expect(next('every day', DateTime(2026, 12, 20, 9)), DateTime(2026, 12, 21, 9));
+      expect(next('every day', DateTime(2026, 12, 1, 18)), DateTime(2026, 12, 20, 18), reason: 'later today, however late it was ticked');
+      expect(next('every weekday', DateTime(2026, 12, 18, 9)), DateTime(2026, 12, 21, 9));
+      expect(next('every week on Monday, Thursday', DateTime(2026, 12, 21, 9)), DateTime(2026, 12, 24, 9));
+      expect(next('every 2 weeks', DateTime(2026, 12, 18, 9)), DateTime(2027, 1, 1, 9));
+      expect(next('every year', DateTime(2024, 2, 29, 9), DateTime(2026, 1, 1)), DateTime(2026, 2, 28, 9));
+    });
+
+    test('the last day of a month comes back to the 31st', () {
+      final rule = Repeat.parse('every month')!.startingAt(DateTime(2027, 1, 31, 9));
+      expect(rule.rule, 'every month on the 31st');
+      final feb = rule.next(DateTime(2027, 1, 31, 9), DateTime(2027, 1, 31, 10));
+      expect(feb, DateTime(2027, 2, 28, 9));
+      expect(rule.next(feb, feb), DateTime(2027, 3, 31, 9));
+    });
+
+    test('a rule this app does not know stays as words', () {
+      const line = '- [ ] Pay rent 🔁 every blue moon ⏰ 2026-12-20 09:00';
+      final t = parseTasks(line).single;
+      expect((t.repeat, t.text), (null, 'Pay rent 🔁 every blue moon'));
+      expect(mergeTasks(line, [t]), line);
+      for (final r in ['every 0 days', 'every week on Funday', 'every month on the 40th', 'every day when done']) {
+        expect(Repeat.parse(r), isNull, reason: r);
+      }
+    });
+
+    test('ticking leaves the next turn; unticking takes it back', () {
+      final tasks = parseTasks('- [ ] Water plants 🔁 every day ⏰ 2026-12-20 09:00-09:15');
+      final after = tick(tasks, tasks.single, true, now);
+      expect(mergeTasks('- [ ] Water plants 🔁 every day ⏰ 2026-12-20 09:00-09:15', after),
+          '- [x] Water plants 🔁 every day ⏰ 2026-12-20 09:00-09:15\n- [ ] Water plants 🔁 every day ⏰ 2026-12-21 09:00-09:15');
+      expect(tick(after, after.first, false, now), hasLength(1));
+    });
+
+    test('ring again even if never ticked', () {
+      final n = Note(stem: 'a', dir: '/v', created: now, type: NoteType.todo, tasks: [Task('Water', due: DateTime(2026, 12, 18, 9), repeat: Repeat.parse('every day'))]);
+      final r = pendingReminders([n], [], now);
+      expect(r.first.at, DateTime(2026, 12, 21, 9));
+      expect({for (final x in r) x.id}, hasLength(r.length));
+    });
+  });
+
+  group('meetings', () {
+    test('are kept in properties of their own', () {
+      final n = Note(stem: 'TN 1', dir: '/v', created: DateTime(2026, 12, 20, 9), type: NoteType.text, title: 'Call with Asha', people: ['Asha'])
+        ..meeting = Meeting(DateTime(2026, 12, 21, 15), minutes: 45, call: true, join: '+91 98250 00000')
+        ..reminder = DateTime(2026, 12, 21, 9)
+        ..repeat = Repeat.parse('every week');
+      final text = renderNote(n), back = parseNote(text, dir: '/v', stem: 'TN 1', fallback: DateTime(2020))!;
+      expect((back.meeting!.at, back.meeting!.minutes, back.meeting!.call, back.meeting!.remind, back.meeting!.join), (DateTime(2026, 12, 21, 15), 45, true, 10, '+91 98250 00000'));
+      expect(back.repeat!.rule, 'every week');
+      expect(renderNote(back), text);
+      back.meeting = null;
+      expect(renderNote(back), isNot(contains('meeting')));
+    });
+
+    test('the button opens only the web or the dialler', () {
+      Uri? uri(String s) => Meeting(DateTime(2026), join: Meeting.joinFrom(s)).uri;
+      expect('${uri('Join here: https://meet.example/abc, at 3')}', 'https://meet.example/abc');
+      expect('${uri('+91 98250-00000')}', 'tel:+919825000000');
+      expect(uri('javascript:alert(1)'), isNull);
+      expect(uri('file:///etc/passwd'), isNull);
+      expect(uri('Room 4'), isNull);
+    });
+
+    test('remind before the start, with the button', () {
+      final now = DateTime(2026, 12, 21, 9);
+      Note at(int? remind) => Note(stem: 'a', dir: '/v', created: now, type: NoteType.text, title: 'Budget', people: ['Asha'], meeting: Meeting(DateTime(2026, 12, 21, 15), remind: remind, join: 'https://meet.example/a'));
+      final r = pendingReminders([at(10)], [], now).single;
+      expect((r.at, r.title, r.body, r.button), (DateTime(2026, 12, 21, 14, 50), 'Budget', 'Meeting at 3:00 PM · Asha', 'Join'));
+      expect(pendingReminders([at(null)], [], now), isEmpty);
+    });
+  });
+
+  test('suggested tasks: read from the answer, wrong dates dropped', () {
+    final now = DateTime(2026, 12, 20, 12);
+    final list = parseSuggestions('<think>{hm}</think>```json\n{"tasks":[{"text":"રવિને ફોન કરવો","due":"2026-12-21T09:00"},{"text":"Send bill","due":"2020-01-01T09:00"},{"text":"send bill","due":null},{"text":"  "},7]}\n```', now);
+    expect(list, [(text: 'રવિને ફોન કરવો', due: DateTime(2026, 12, 21, 9)), (text: 'Send bill', due: null)]);
+    expect(parseSuggestions('{"tasks":[]}', now), isEmpty);
+    expect(() => parseSuggestions('Sorry', now), throwsFormatException);
   });
 }

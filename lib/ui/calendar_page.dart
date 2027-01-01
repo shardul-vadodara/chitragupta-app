@@ -6,6 +6,7 @@ import '../core/note.dart';
 import '../core/tasks.dart';
 import 'habit_page.dart';
 import 'habits_page.dart';
+import 'meeting_sheet.dart';
 import 'note_card.dart';
 import 'note_page.dart';
 import 'scope.dart';
@@ -56,21 +57,23 @@ class _CalendarPageState extends State<CalendarPage> {
   @override
   Widget build(BuildContext context) {
     final store = context.store, c = context.colors, now = DateTime.now(), today = dateOnly(now);
-    final written = <DateTime, List<Note>>{}, due = <DateTime, List<(DateTime, Note, Task?)>>{};
+    final written = <DateTime, List<Note>>{}, due = <DateTime, List<(DateTime, Note, Task?)>>{}, meetings = <DateTime, List<Note>>{};
     void add(DateTime at, Note n, [Task? t]) => (due[dateOnly(at)] ??= []).add((at, n, t));
     for (final n in store.notes) {
       (written[dateOnly(n.created)] ??= []).add(n);
       if (n.reminder case final r?) add(r, n);
+      if (n.meeting case final m?) (meetings[dateOnly(m.at)] ??= []).add(n);
       for (final t in n.tasks) {
         if (t.due case final d?) add(d, n, t);
       }
     }
+    final planned = (meetings[_day] ?? [])..sort((a, b) => a.meeting!.at.compareTo(b.meeting!.at));
     final notes = written[_day] ?? const <Note>[], waiting = (due[_day] ?? [])..sort((a, b) => a.$1.compareTo(b.$1));
     final habits = _day.isAfter(today) ? const <Habit>[] : [for (final h in store.habits) if (!_day.isBefore(h.start) && (h.asked(_day) || h.done(_day, now) || h.entries.containsKey(_day))) h];
 
     Widget dot(bool on, Color colour) => Container(width: 6, height: 6, margin: const EdgeInsets.symmetric(horizontal: 1.5), decoration: BoxDecoration(shape: BoxShape.circle, color: on ? colour : Colors.transparent));
     Widget cell(DateTime d) {
-      final on = d == _day, some = written[d]?.length ?? 0, later = due[d]?.length ?? 0;
+      final on = d == _day, some = written[d]?.length ?? 0, later = (due[d]?.length ?? 0) + (meetings[d]?.length ?? 0);
       return Semantics(
         button: true,
         selected: on,
@@ -104,10 +107,11 @@ class _CalendarPageState extends State<CalendarPage> {
         if (_day != today || _month.month != today.month || _month.year != today.year) TextButton(onPressed: () => _go(today), child: const Text('Today')),
         const SizedBox(width: 4),
       ]),
+      floatingActionButton: _day.isBefore(today) ? null : FloatingActionButton.extended(onPressed: () => planMeeting(context, day: _day), icon: const Icon(Icons.event_outlined), label: const Text('Meeting or call')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 680),
-          child: ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 32), children: [
+          child: ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 96), children: [
             Card(
               child: GestureDetector(
                 onHorizontalDragEnd: (d) => (d.primaryVelocity ?? 0).abs() < 200 ? null : _turn(d.primaryVelocity! < 0 ? 1 : -1),
@@ -121,14 +125,16 @@ class _CalendarPageState extends State<CalendarPage> {
                     ]),
                     MonthGrid(month: _month, cell: cell),
                     const SizedBox(height: 8),
-                    Wrap(spacing: 16, children: [key(c.primary, 'Notes'), key(c.tertiary, 'Due')]),
+                    Wrap(spacing: 16, children: [key(c.primary, 'Notes'), key(c.tertiary, 'Due and meetings')]),
                   ]),
                 ),
               ),
             ),
             Padding(padding: const EdgeInsets.fromLTRB(4, 20, 4, 0), child: Text(dayLabel(_day, now), style: context.text.titleLarge)),
-            if (notes.isEmpty && waiting.isEmpty && habits.isEmpty)
+            if (notes.isEmpty && waiting.isEmpty && planned.isEmpty && habits.isEmpty)
               Padding(padding: const EdgeInsets.fromLTRB(4, 8, 4, 0), child: Text(_day.isAfter(today) ? 'Nothing due' : 'Nothing written', style: context.text.bodyMedium?.copyWith(color: c.onSurfaceVariant))),
+            if (planned.isNotEmpty) heading(planned.length == 1 ? '1 meeting' : '${planned.length} meetings'),
+            for (final n in planned) MeetingTile(note: n),
             if (waiting.isNotEmpty) heading('Due'),
             for (final (at, n, t) in waiting)
               t != null

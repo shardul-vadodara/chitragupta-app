@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dates.dart';
 import 'frontmatter.dart';
 import 'links.dart';
+import 'meeting.dart';
+import 'repeat.dart';
 import 'tasks.dart';
 
 /// Files that make the Markdown of the same name beside them a voice or video note.
@@ -34,6 +36,8 @@ class Note {
     this.project,
     this.event,
     this.reminder,
+    this.repeat,
+    this.meeting,
     this.refs = const [],
     this.starred = false,
     this.duration,
@@ -60,6 +64,8 @@ class Note {
   String? project;
   String? event;
   DateTime? reminder; // `followup:`
+  Repeat? repeat; // of the reminder: `followup_repeat:`
+  Meeting? meeting;
   List<String> refs; // stems of the notes this one refers to
   bool starred;
   Duration? duration;
@@ -186,6 +192,14 @@ String _unescape(String s) => s.replaceAllMapped(RegExp(r'^\\(#+ )', multiLine: 
 
 NoteType? _typeOf(Object? v) => NoteType.values.where((t) => t.name == '${v ?? ''}'.trim().toLowerCase()).firstOrNull;
 
+Meeting? _meeting(Map v) {
+  final at = DateTime.tryParse(_str(v['meeting']));
+  if (at == null) return null;
+  final minutes = int.tryParse(_str(v['meeting_minutes'])) ?? 0;
+  return Meeting(at,
+      minutes: minutes > 0 ? minutes : 30, call: _str(v['meeting_kind']).toLowerCase() == 'call', remind: int.tryParse(_str(v['meeting_reminder'])), join: _opt(v['meeting_link']));
+}
+
 String _str(Object? v) => v == null ? '' : '$v'.trim();
 String? _opt(Object? v) => _str(v).isEmpty ? null : _str(v);
 
@@ -212,6 +226,8 @@ Note? parseNote(String text, {required String dir, required String stem, require
     project: linkNames(v['project']).firstOrNull,
     event: linkNames(v['event']).firstOrNull,
     reminder: DateTime.tryParse(_str(v['followup'])),
+    repeat: Repeat.parse(_opt(v['followup_repeat'])),
+    meeting: _meeting(v),
     refs: {...linkNames(v['reply_to']), ...linkNames(v['references'])}.toList(),
     starred: v['starred'] == true,
     duration: parseDuration(v['duration']),
@@ -257,6 +273,13 @@ String renderNote(Note n) {
   put('people', was.people, n.people, () => many('people', n.people.map(wikilink)));
   put('followup', was.reminder?.toString(), n.reminder?.toString(),
       () => n.reminder == null ? null : ['followup: ${isoSecond(n.reminder!)}']);
+  put('followup_repeat', was.repeat?.rule, n.repeat?.rule, () => one('followup_repeat', n.repeat?.rule));
+  final m = n.meeting, wm = was.meeting;
+  put('meeting', wm?.at.toString(), m?.at.toString(), () => m == null ? null : ['meeting: ${isoSecond(m.at)}']);
+  put('meeting_minutes', wm?.minutes, m?.minutes, () => m == null ? null : ['meeting_minutes: ${m.minutes}']);
+  put('meeting_kind', wm?.call, m?.call, () => m == null ? null : ['meeting_kind: ${m.call ? 'call' : 'meeting'}']);
+  put('meeting_reminder', wm?.remind, m?.remind, () => m?.remind == null ? null : ['meeting_reminder: ${m!.remind}']);
+  put('meeting_link', wm?.join, m?.join, () => one('meeting_link', m?.join));
   if (jsonEncode(was.refs) != jsonEncode(n.refs)) {
     // The first goes in reply_to, which holds one link; the rest beside it.
     fm.set('reply_to', link('reply_to', n.refs.firstOrNull));

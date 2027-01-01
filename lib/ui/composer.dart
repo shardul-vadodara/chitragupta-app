@@ -10,6 +10,7 @@ import '../core/template.dart';
 import '../core/threads.dart';
 import '../services/native.dart';
 import 'media.dart';
+import 'meeting_sheet.dart';
 import 'mentions.dart';
 import 'note_card.dart';
 import 'note_page.dart';
@@ -25,19 +26,20 @@ enum Capture { text, voice, photo }
 /// The bar every conversation ends in: type, speak, or attach. What is made
 /// here goes to [to] (the Inbox when empty) and refers to [refs].
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.to, required this.refs, required this.onRefs, this.onSent, this.start});
+  const Composer({super.key, required this.to, required this.refs, required this.onRefs, this.onSent, this.start, this.text});
   final List<ThreadId> to;
   final List<String> refs;
   final ValueChanged<List<String>> onRefs;
   final VoidCallback? onSent;
   final ValueNotifier<Capture?>? start;
+  final LinkController? text; // kept by the caller; otherwise the words go with this
 
   @override
   State<Composer> createState() => _ComposerState();
 }
 
 class _ComposerState extends State<Composer> {
-  final _text = LinkController();
+  late final _text = widget.text ?? LinkController();
   late final _focus = FocusNode(onKeyEvent: _key);
   bool _busy = false;
 
@@ -59,7 +61,7 @@ class _ComposerState extends State<Composer> {
   void dispose() {
     widget.start?.removeListener(_started);
     if (!isPhone) HardwareKeyboard.instance.removeHandler(_anywhere);
-    _text.dispose();
+    if (widget.text == null) _text.dispose();
     _focus.dispose();
     super.dispose();
   }
@@ -135,8 +137,13 @@ class _ComposerState extends State<Composer> {
 
   Future<void> _stopRecording() async {
     final store = context.readStore, caption = _text.text;
+    final stem = context.recorder.into;
     final got = await context.recorder.stop();
     if (got == null || !mounted) return;
+    if (store.byStem(stem ?? '') case final note?) {
+      await attempt(context, 'Saving the recording', () => store.recordInto(note, got.$1, length: got.$2));
+      return;
+    }
     final n = await attempt(context, 'Saving the recording', () => store.addVoice(got.$1, length: got.$2, caption: caption, to: widget.to, refs: widget.refs));
     if (n == null || !mounted) return;
     _text.clear();
@@ -177,6 +184,13 @@ class _ComposerState extends State<Composer> {
     _sent();
   }
 
+  Future<void> _meeting() async {
+    final n = await planMeeting(context, to: widget.to);
+    if (n == null || !mounted) return;
+    _sent();
+    context.say('Planned for ${whenLabel(n.meeting!.at, DateTime.now())}');
+  }
+
   Future<void> _reference() async {
     final picked = await Navigator.of(context).push<List<Note>>(MaterialPageRoute(builder: (_) => const SearchPage(picking: true)));
     if (picked != null) widget.onRefs({...widget.refs, for (final n in picked) n.stem}.toList());
@@ -206,6 +220,7 @@ class _ComposerState extends State<Composer> {
               if (copied) (Icons.content_paste, 'Paste', 'The photo or file you copied', () => pasteMedia(context, _preview)),
               (Icons.photo_library_outlined, 'Photos, videos and files', 'Add a caption before saving', _files),
               (Icons.checklist, 'Checklist', 'Several tasks at once', _checklist),
+              (Icons.event_outlined, 'Meeting or call', 'With a reminder, and a button to join', _meeting),
               (Icons.copy_all_outlined, 'Template', 'Start from a note you use often', _template),
               (Icons.reply_all, 'Refer to past notes', 'Choose one or more to answer', _reference),
               (Icons.alternate_email, 'Mention', 'Or type @ while writing', _mention),
@@ -248,7 +263,7 @@ class _ComposerState extends State<Composer> {
             ListenableBuilder(
               listenable: recorder,
               builder: (context, _) => recorder.active
-                  ? _RecordingBar(onDone: _stopRecording)
+                  ? RecordingBar(onDone: _stopRecording)
                   : Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
                       IconButton(tooltip: 'Attach or add', icon: const Icon(Icons.add_circle_outline), onPressed: _more),
                       Expanded(
@@ -291,8 +306,8 @@ class _ComposerState extends State<Composer> {
   }
 }
 
-class _RecordingBar extends StatelessWidget {
-  const _RecordingBar({required this.onDone});
+class RecordingBar extends StatelessWidget {
+  const RecordingBar({super.key, required this.onDone});
   final VoidCallback onDone;
 
   @override

@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
@@ -77,6 +78,8 @@ class MainActivity : FlutterActivity() {
                     }
                     "copyPhoto" -> result.success(copyPhoto(call.arguments as String))
                     "addWidget" -> result.success(addWidget())
+                    "version" -> result.success(packageManager.getPackageInfo(packageName, 0).versionName)
+                    "install" -> result.success(install(call.arguments as String))
                     "open" -> result.success(open(call.arguments as String))
                     "mediaInfo" -> {
                         val path = call.argument<String>("path")!!
@@ -212,6 +215,20 @@ class MainActivity : FlutterActivity() {
         } finally {
             r.release()
         }
+    }
+
+    /** Shows Android's own question. It takes an update only if it is signed with the same key as this app. */
+    private fun install(path: String): String = try {
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            "allow"
+        } else {
+            val uri = FileProvider.getUriForFile(this, "$packageName.files", File(path))
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            "ok"
+        }
+    } catch (e: Exception) {
+        "failed"
     }
 
     private fun open(path: String): Boolean = try {

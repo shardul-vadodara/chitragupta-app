@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
 
+    <!-- To install a new version downloaded from GitHub. Android asks each time. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+
     <application
         android:requestLegacyExternalStorage="true"
         android:label="Chitragupta"

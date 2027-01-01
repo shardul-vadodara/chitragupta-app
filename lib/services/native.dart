@@ -24,14 +24,45 @@ class Share {
 /// Made from the widget or the tile, while the app was closed.
 typedef QuickRecording = ({String path, DateTime at, Duration? length});
 
-/// The Kotlin side is MainActivity.kt. On Windows, flutter_window.cpp answers
-/// for the clipboard only.
+/// The Kotlin side is MainActivity.kt; on Windows it is flutter_window.cpp.
 class Native {
   static const _channel = MethodChannel('chitragupta/native');
 
-  static void onShared(VoidCallback f) => _channel.setMethodCallHandler((call) async {
-        if (call.method == 'shared') f();
+  /// From Windows: [quick] is Ctrl+Alt+N pressed in another program, [write]
+  /// the same in this one, and [closeQuick] the small window being closed.
+  static void listen({required VoidCallback shared, required VoidCallback quick, required VoidCallback write, required VoidCallback closeQuick}) =>
+      _channel.setMethodCallHandler((call) async {
+        switch (call.method) {
+          case 'shared':
+            shared();
+          case 'quick':
+            quick();
+          case 'write':
+            write();
+          case 'closeQuick':
+            closeQuick();
+        }
       });
+
+  /// Whether the app stays near the clock once closed, so that Ctrl+Alt+N
+  /// works. False if another program holds that shortcut.
+  static Future<bool> stayNearClock(bool on) async => await _ask<bool>('stay', on) ?? true;
+
+  /// The small window has been drawn and can be seen.
+  static Future<void> quickReady() async => _ask<void>('quickReady');
+
+  /// Puts the window back where it was before the small one.
+  static Future<void> quickDone() async => _ask<void>('quickDone');
+
+  /// Brings the window forward, as when a reminder is clicked.
+  static Future<void> showWindow() async => _ask<void>('show');
+
+  /// The version installed: "1.4.0". Null where it is not known.
+  static Future<String?> version() async => (await _ask<String>('version'))?.split('+').first;
+
+  /// Hands a downloaded app to Android. "allow" means the person has first to
+  /// let this app install others, on the page now open.
+  static Future<String?> install(String path) => _ask<String>('install', path);
 
   static Future<List<Share>> takeShares() async {
     if (!isPhone) return [];

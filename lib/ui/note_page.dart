@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/dates.dart';
+import '../core/meeting.dart';
+import '../core/suggest.dart';
 import '../core/links.dart';
 import '../core/note.dart';
 import '../core/tasks.dart';
@@ -13,8 +15,10 @@ import '../data/store.dart';
 import '../data/vault.dart';
 import '../services/native.dart';
 import 'clip_page.dart';
+import 'composer.dart';
 import 'file_sheet.dart';
 import 'media.dart';
+import 'meeting_sheet.dart';
 import 'mentions.dart';
 import 'note_card.dart';
 import 'paste.dart';
@@ -156,20 +160,23 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
   }
 
   Future<void> _remind() async {
-    final w = await askWhen(context, current: _note?.reminder);
+    final w = await askWhen(context, current: _note?.reminder, repeat: _note?.repeat);
     if (w == null || !mounted) return;
-    await attempt(context, 'Saving', () => _store.update(_note!, (n) => n.reminder = w.at));
+    await attempt(context, 'Saving', () => _store.update(_note!, (n) => n
+      ..reminder = w.at
+      ..repeat = w.repeat));
     if (w.at != null && !await _store.notifier.askPermission()) sayOn(_messenger, 'Allow notifications for Chitragupta to be reminded');
   }
 
   Future<void> _taskReminder(Note n, Task t) async {
-    final w = await askWhen(context, current: t.due);
+    final w = await askWhen(context, current: t.due, repeat: t.repeat);
     if (w == null || !mounted) return;
     await attempt(
         context,
         'Saving',
         () => _store.updateTask(n, t, (x) {
               x.due = w.at;
+              x.repeat = w.repeat;
               x.minutes = null;
             }));
     if (w.at != null) await _store.notifier.askPermission();
@@ -186,6 +193,99 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
             ));
     if (text == null || text.trim().isEmpty || !mounted) return;
     await attempt(context, 'Saving', () => _store.updateTask(n, t, (x) => x.text = text.trim()));
+  }
+
+  Future<void> _findTasks(Note n) async {
+    if (_store.settings.sarvamKey.isEmpty) {
+      context.say('Add your Sarvam API key in Settings to find tasks');
+      return;
+    }
+    final found = await attempt(context, 'Looking for tasks', () => _store.suggest(n));
+    if (found == 0) sayOn(_messenger, 'No new tasks found');
+  }
+
+  Future<void> _record(Note n) async {
+    final why = await context.recorder.start(into: n.stem);
+    if (why != null) sayOn(_messenger, why);
+  }
+
+  Future<void> _stopRecording() async {
+    final n = _note, got = await context.recorder.stop();
+    if (got == null || n == null || !mounted) return;
+    final made = await attempt(context, 'Saving the recording', () => _store.recordInto(n, got.$1, length: got.$2));
+    if (made != null && made.stem != n.stem) sayOn(_messenger, 'Saved as a reply to this note');
+  }
+
+  Widget _meetingCard(Note n, Meeting m) {
+    final c = context.colors, recorder = context.recorder;
+    return Card(
+      margin: const EdgeInsets.only(top: 8, bottom: 4),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(m.call ? Icons.call_outlined : Icons.groups_outlined, color: c.primary, semanticLabel: m.word),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(dayLabel(m.at, DateTime.now()), style: context.text.titleMedium),
+                Text(meetingTime(m), style: context.text.bodyMedium?.copyWith(color: c.onSurfaceVariant)),
+                if (m.join != null && m.button == null) Text(m.join!, style: context.text.bodyMedium),
+              ]),
+            ),
+            PopupMenuButton<String>(
+              tooltip: 'Meeting options',
+              itemBuilder: (_) => const [PopupMenuItem(value: 'edit', child: Text('Change')), PopupMenuItem(value: 'remove', child: Text('Cancel it, keep the note'))],
+              onSelected: (v) async {
+                await _save();
+                if (!mounted) return;
+                v == 'edit' ? await planMeeting(context, note: _note ?? n) : await attempt(context, 'Saving', () => _store.update(n, (x) => x.meeting = null));
+              },
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            if (m.button case final b?) FilledButton.icon(onPressed: () => joinMeeting(context, n), icon: Icon(b == 'Call' ? Icons.call : Icons.videocam_outlined, size: 18), label: Text(b)),
+            ListenableBuilder(
+                listenable: recorder, builder: (_, _) => FilledButton.tonalIcon(onPressed: recorder.active ? null : () => _record(n), icon: const Icon(Icons.mic, size: 18), label: const Text('Record'))),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _suggested(Note n, List<Suggestion> list) {
+    final c = context.colors;
+    Future<void> take(List<Suggestion> some) async {
+      await attempt(context, 'Adding', () => _store.takeSuggestions(n, some));
+      if (some.any((s) => s.due != null)) await _store.notifier.askPermission();
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(top: 22),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 4, 6),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Icon(Icons.auto_awesome_outlined, size: 18, color: c.primary),
+            const SizedBox(width: 8),
+            Expanded(child: Text('Suggested tasks', style: context.text.titleSmall?.copyWith(color: c.primary))),
+            if (list.length > 1) TextButton(onPressed: () => take(list), child: const Text('Add all')),
+          ]),
+          for (final s in list)
+            Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(s.text, style: context.text.bodyLarge),
+                  if (s.due != null) Text(whenLabel(s.due!, DateTime.now()), style: context.text.bodySmall?.copyWith(color: c.onSurfaceVariant)),
+                ]),
+              ),
+              IconButton(tooltip: 'Add “${s.text}”', icon: Icon(Icons.add_task, color: c.primary), onPressed: () => take([s])),
+              IconButton(tooltip: 'Dismiss “${s.text}”', icon: const Icon(Icons.close), onPressed: () => _store.dropSuggestions(n, [s])),
+            ]),
+        ]),
+      ),
+    );
   }
 
   void _reply(Note n) {
@@ -222,7 +322,9 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
               const PopupMenuItem(value: 'attach', child: Text('Attach files')),
               const PopupMenuItem(value: 'share', child: Text('Share')),
               const PopupMenuItem(value: 'template', child: Text('Save as template')),
-              if (n.hasMedia) CheckedPopupMenuItem(value: 'private', checked: n.excludeFromAi, child: const Text('Never transcribe')),
+              if (n.meeting == null) const PopupMenuItem(value: 'meeting', child: Text('Plan a meeting or call')),
+              if (!n.excludeFromAi && n.type != NoteType.clip) const PopupMenuItem(value: 'tasks', child: Text('Find tasks')),
+              CheckedPopupMenuItem(value: 'private', checked: n.excludeFromAi, child: const Text('Never send to Sarvam')),
               PopupMenuItem(value: 'archive', child: Text(n.archived ? 'Restore from archive' : 'Archive')),
               const PopupMenuItem(value: 'delete', child: Text('Delete')),
             ],
@@ -244,6 +346,10 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
                   if (f != null && f.isNotEmpty && context.mounted) await attempt(context, 'Attaching', () => store.attach(now, f));
                 case 'share':
                   await attempt(context, 'Sharing', () => shareNotes(store, [now]));
+                case 'meeting':
+                  await planMeeting(context, note: now);
+                case 'tasks':
+                  await _findTasks(now);
                 case 'template':
                   await saveAsTemplate(context, now);
                 case 'private':
@@ -284,7 +390,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
               ),
             ),
             if (n.reminder != null)
-              Text('Reminder: ${whenLabel(n.reminder!, DateTime.now())}', style: context.text.bodyMedium?.copyWith(color: n.reminder!.isBefore(DateTime.now()) ? c.error : c.tertiary)),
+              Text('Reminder: ${[whenLabel(n.reminder!, DateTime.now()), ?n.repeat?.label].join(' · ')}', style: context.text.bodyMedium?.copyWith(color: n.reminder!.isBefore(DateTime.now()) ? c.error : c.tertiary)),
             TextField(controller: _title, maxLines: null, style: context.text.headlineSmall, textCapitalization: TextCapitalization.sentences, decoration: bare('Title')),
             Text(whenLabel(n.created, DateTime.now()), style: context.text.bodySmall?.copyWith(color: c.onSurfaceVariant)),
             if (n.source != null)
@@ -296,6 +402,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
                       icon: const Icon(Icons.open_in_new, size: 18),
                       label: Text([?n.author, n.site ?? n.source!].join(' · '), overflow: TextOverflow.ellipsis))),
             const SizedBox(height: 10),
+            if (n.meeting case final m?) _meetingCard(n, m),
             if (n.type == NoteType.video) VideoTile(path: n.mediaPath!, length: n.duration),
             if (n.hasMedia) VoiceBar(note: n),
             if (work != null) Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text(work.text, style: context.text.bodySmall?.copyWith(color: work.failed ? c.error : c.onSurfaceVariant))),
@@ -319,6 +426,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
               ),
               LinkChips(text: body.text),
             ],
+            if (store.suggestionsFor(n) case final list when list.isNotEmpty) _suggested(n, list),
             if (n.tasks.isNotEmpty) heading('Tasks'),
             for (final t in n.tasks)
               TaskRow(
@@ -361,6 +469,11 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
             ],
           ]),
             ),
+            ListenableBuilder(
+                listenable: context.recorder,
+                builder: (context, _) => context.recorder.active && context.recorder.into == n.stem
+                    ? SafeArea(top: false, child: Padding(padding: const EdgeInsets.all(8), child: RecordingBar(onDone: _stopRecording)))
+                    : const SizedBox.shrink()),
             for (final field in [_body, _transcript]) Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: MentionHints(controller: field, except: n.stem)),
           ]),
         ),

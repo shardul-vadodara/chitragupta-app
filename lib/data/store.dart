@@ -8,8 +8,10 @@ import '../core/dates.dart';
 import '../core/filter.dart';
 import '../core/habit.dart';
 import '../core/links.dart';
+import '../core/meeting.dart';
 import '../core/note.dart';
 import '../core/reminder_plan.dart';
+import '../core/suggest.dart';
 import '../core/tasks.dart';
 import '../core/template.dart';
 import '../core/threads.dart';
@@ -18,6 +20,7 @@ import '../services/native.dart';
 import '../services/reminders.dart';
 import '../services/sarvam.dart';
 import '../services/settings.dart';
+import '../services/updater.dart';
 import 'vault.dart';
 
 String bundleTitle(DateTime day) => 'Day plan · ${day.day} ${months[day.month - 1]} ${day.year}';
@@ -25,12 +28,13 @@ String bundleTitle(DateTime day) => 'Day plan · ${day.day} ${months[day.month -
 /// What the app knows, and everything it can do to the vault. The screens
 /// read from here and call it; none of them touch files.
 class Store extends ChangeNotifier {
-  Store({required this.settings, required this.notifier, required this.clipper, Sarvam Function(Settings)? sarvam})
+  Store({required this.settings, required this.notifier, required this.clipper, this.updater, Sarvam Function(Settings)? sarvam})
       : _sarvam = sarvam ?? ((s) => Sarvam(apiKey: s.sarvamKey, language: s.language));
 
   final Settings settings;
   final Notifier notifier;
   final Clipper clipper;
+  final Updater? updater; // none in tests, nor when run without a screen
   final Sarvam Function(Settings) _sarvam;
 
   Vault? vault;
@@ -160,6 +164,9 @@ class Store extends ChangeNotifier {
     return r;
   }
 
+  /// Resolves once every change asked for so far is on disk.
+  Future<void> written() => _queue;
+
   // --- Loading ---
 
   Future<void> open(String root) async {
@@ -185,6 +192,8 @@ class Store extends ChangeNotifier {
   Future<void> refresh() => _inTurn(() async {
         final v = vault;
         if (v == null) return;
+        await settings.reload();
+        _suggestions = null;
         try {
           if (!await Directory(v.root).exists()) throw FileSystemException('The folder is not there', v.root);
           final files = await v.scan(_files);
@@ -264,6 +273,37 @@ class Store extends ChangeNotifier {
     return n;
   }
 
+  /// A meeting or call to come. It is a note, so what is written or recorded
+  /// there stays with it.
+  Future<Note> addMeeting(Meeting m, {String title = '', List<String> people = const [], List<ThreadId> to = const []}) =>
+      _create(NoteType.text, to: {...to, for (final p in people) ThreadId(ThreadKind.person, p)}.toList(), fill: (n) {
+        n.title = title.trim().isEmpty ? meetingTitle(m, people) : title.trim();
+        n.meeting = m;
+      });
+
+  static String meetingTitle(Meeting m, List<String> people) => people.isEmpty ? m.word : '${m.word} with ${people.join(', ')}';
+
+  /// Meetings on [day], and with [day] today those of it still to come or on.
+  List<Note> meetingsOn(DateTime day) => [
+        for (final n in notes)
+          if (n.meeting case final m? when dateOnly(m.at) == dateOnly(day)) n,
+      ]..sort((a, b) => a.meeting!.at.compareTo(b.meeting!.at));
+
+  /// Puts a recording in [n] itself. A second one becomes an answer to it.
+  Future<Note> recordInto(Note n, String path, {Duration? length}) async {
+    final now = byStem(n.stem) ?? n;
+    if (now.hasMedia) return addVoice(path, length: length, to: threadsOf(now), refs: [now.stem]);
+    length ??= await Native.duration(path);
+    final done = await _inTurn(() async {
+      final x = await vault!.addRecording(now, path, length);
+      _put(x);
+      _changed();
+      return x;
+    });
+    if (settings.autoTranscribe && settings.sarvamKey.isNotEmpty) unawaited(transcribe(done));
+    return done;
+  }
+
   /// Files what the widget recorded. Each waiting copy goes only once its note
   /// is in the vault; one that fails stays for the next time.
   Future<List<Note>> takeRecordings() {
@@ -334,11 +374,11 @@ class Store extends ChangeNotifier {
     return out;
   }
 
-  /// How many notes wait to be filed. Today's tasks are not counted: they sit
-  /// in the Inbox while the day lasts, and need nothing done.
+  /// How many notes wait to be filed. Today's tasks and meetings to come are
+  /// not counted: they sit in the Inbox for now, and need nothing done.
   int get toFile {
     final today = bundle(DateTime.now())?.stem;
-    return inbox.where((n) => n.stem != today).length;
+    return inbox.where((n) => n.stem != today && !(n.meeting?.end.isAfter(DateTime.now()) ?? false)).length;
   }
 
   /// Today's bundle, or [day]'s: one checklist a day, shared with the older app.
@@ -406,6 +446,18 @@ class Store extends ChangeNotifier {
   Future<void> updateTask(Note n, Task task, void Function(Task) change) => update(n, (x) {
         final t = x.tasks.where((t) => t.id == task.id).firstOrNull ?? x.tasks.where((t) => t.text == task.text).firstOrNull;
         if (t != null) change(t);
+      });
+
+  /// Ticks a task or takes the tick away; one that repeats leaves its next turn.
+  Future<void> tickTask(Note n, Task task, bool done) => update(n, (x) {
+        final t = x.tasks.where((t) => t.id == task.id).firstOrNull ?? x.tasks.where((t) => t.text == task.text).firstOrNull;
+        if (t != null) x.tasks = tick(x.tasks, t, done, DateTime.now());
+      });
+
+  /// Done with this reminder: one that repeats moves on to its next time.
+  Future<void> doneReminder(Note n) => update(n, (x) {
+        final at = x.reminder;
+        x.reminder = at == null ? null : x.repeat?.next(at, DateTime.now());
       });
 
   Future<void> archive(Iterable<Note> list, {bool on = true}) async {
@@ -594,8 +646,15 @@ class Store extends ChangeNotifier {
         _work(n, 'No speech was heard', failed: true);
       } else {
         // By now it may have been filed, archived or edited.
-        await update(byStem(n.stem) ?? n, (x) => x.transcript = text);
+        final said = await update(byStem(n.stem) ?? n, (x) => x.transcript = text);
         _work(n, null);
+        if (settings.suggestTasks) {
+          try {
+            await suggest(said);
+          } catch (e) {
+            debugPrint('Suggest: $e'); // the transcript is what was asked for
+          }
+        }
       }
       settings.waiting = settings.waiting..remove(n.stem);
     } catch (e) {
@@ -603,6 +662,43 @@ class Store extends ChangeNotifier {
       _work(n, e is TranscribeException ? e.message : 'Could not transcribe. Try again', failed: true);
     }
   }
+
+  /// Tasks heard in [n] that were neither added nor dismissed.
+  List<Suggestion> suggestionsFor(Note n) => (_suggestions ??= settings.suggestions)[n.stem] ?? const [];
+  Map<String, List<Suggestion>>? _suggestions;
+
+  void _suggest(String stem, List<Suggestion> list) {
+    final all = settings.suggestions..remove(stem);
+    if (list.isNotEmpty) all[stem] = list;
+    settings.suggestions = all;
+    _suggestions = all;
+    notifyListeners();
+  }
+
+  /// Asks Sarvam which tasks the words of [n] speak of. Returns how many are
+  /// new; nothing is added to the note until each is agreed to.
+  Future<int> suggest(Note n) async {
+    if (n.excludeFromAi || work[n.stem]?.failed == false) return 0;
+    final words = [plainLinks(n.bodyParts.text), n.transcript].where((s) => s.trim().isNotEmpty).join('\n\n');
+    if (words.isEmpty) return 0;
+    _work(n, 'Looking for tasks…');
+    try {
+      final found = await _sarvam(settings).tasksIn(words, said: n.created, now: DateTime.now());
+      final have = {for (final t in (byStem(n.stem) ?? n).tasks) t.text.toLowerCase()};
+      final fresh = [for (final s in found) if (!have.contains(s.text.toLowerCase())) s];
+      _suggest(n.stem, fresh);
+      return fresh.length;
+    } finally {
+      _work(n, null);
+    }
+  }
+
+  Future<void> takeSuggestions(Note n, List<Suggestion> list) async {
+    await update(n, (x) => x.tasks = [...x.tasks, for (final s in list) Task(s.text, due: s.due)]);
+    dropSuggestions(n, list);
+  }
+
+  void dropSuggestions(Note n, List<Suggestion> list) => _suggest(n.stem, [...suggestionsFor(n).where((s) => !list.contains(s))]);
 
   /// Tries again what was left waiting by a lost connection or a closed app.
   Future<void> resumeWaiting() async {

@@ -63,12 +63,14 @@ class NoteCard extends StatelessWidget {
               TextButton(style: TextButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: () => openAndClip(context, n), child: const Text('Open and clip')),
             ]),
           ),
-        if (n.tags.isNotEmpty || filed.isNotEmpty || n.reminder != null)
+        if (n.tags.isNotEmpty || filed.isNotEmpty || n.reminder != null || n.meeting != null || store.suggestionsFor(n).isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Wrap(spacing: 6, runSpacing: 6, children: [
               for (final t in filed) ThreadBadge(id: t),
-              if (n.reminder != null) _Pill(icon: Icons.notifications_none, text: whenLabel(n.reminder!, DateTime.now()), late: n.reminder!.isBefore(DateTime.now())),
+              if (n.meeting case final m?) _Pill(icon: m.call ? Icons.call_outlined : Icons.groups_outlined, text: whenLabel(m.at, DateTime.now())),
+              if (store.suggestionsFor(n).length case final k when k > 0) _Pill(icon: Icons.auto_awesome_outlined, text: k == 1 ? '1 suggested task' : '$k suggested tasks'),
+              if (n.reminder != null) _Pill(icon: Icons.notifications_none, text: [whenLabel(n.reminder!, DateTime.now()), ?n.repeat?.label].join(' · '), late: n.reminder!.isBefore(DateTime.now())),
               for (final t in n.tags) Text('#$t', style: small.copyWith(color: c.primary)),
             ]),
           ),
@@ -109,7 +111,7 @@ class NoteCard extends StatelessWidget {
         if (n.type == NoteType.video) Padding(padding: const EdgeInsets.only(bottom: 6), child: VideoTile(path: n.mediaPath!, length: n.duration)),
         if (images.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 6), child: PhotoGrid(paths: images)),
         ?title,
-        if (n.type == NoteType.voice) VoiceBar(note: n),
+        if (n.hasMedia && n.type != NoteType.video) VoiceBar(note: n),
         for (final f in body.files) FileTile(note: n, name: f),
         if (body.text.isNotEmpty) text(body.text),
       ],
@@ -345,17 +347,19 @@ class VoiceBar extends StatelessWidget {
 
 /// Checkboxes that write straight to the note.
 class TaskList extends StatelessWidget {
-  const TaskList({super.key, required this.note, this.max});
+  const TaskList({super.key, required this.note, this.max, this.before});
   final Note note;
+  final DateTime? before; // leaves out what falls due then or later
   final int? max;
 
   @override
   Widget build(BuildContext context) {
-    final shown = max == null ? note.tasks : note.tasks.take(max!).toList();
+    final all = [for (final t in note.tasks) if (before == null || t.done || t.due == null || t.due!.isBefore(before!)) t];
+    final shown = max == null ? all : all.take(max!).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       for (final t in shown) TaskRow(note: note, task: t),
-      if (shown.length < note.tasks.length)
-        Padding(padding: const EdgeInsets.only(left: 12, top: 4), child: Text('and ${note.tasks.length - shown.length} more', style: context.text.bodySmall)),
+      if (shown.length < all.length)
+        Padding(padding: const EdgeInsets.only(left: 12, top: 4), child: Text('and ${all.length - shown.length} more', style: context.text.bodySmall)),
     ]);
   }
 }
@@ -369,7 +373,7 @@ class TaskRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    void toggle() => attempt(context, 'Saving', () => context.readStore.updateTask(note, task, (t) => t.done = !task.done));
+    void toggle() => attempt(context, 'Saving', () => context.readStore.tickTask(note, task, !task.done));
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: toggle,
@@ -379,8 +383,9 @@ class TaskRow extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             LinkedText(task.text,
                 style: context.text.bodyLarge?.copyWith(decoration: task.done ? TextDecoration.lineThrough : null, color: task.done ? c.onSurfaceVariant : null)),
+            if (task.due == null && task.repeat != null) Text(task.repeat!.label, style: context.text.bodySmall?.copyWith(color: c.onSurfaceVariant)),
             if (task.due != null)
-              Text(whenLabel(task.due!, DateTime.now()),
+              Text([whenLabel(task.due!, DateTime.now()), ?task.repeat?.label].join(' · '),
                   style: context.text.bodySmall?.copyWith(color: !task.done && task.due!.isBefore(DateTime.now()) ? c.error : c.onSurfaceVariant)),
           ]),
         ),

@@ -13,12 +13,16 @@ import 'services/clipper.dart';
 import 'services/native.dart';
 import 'services/reminders.dart';
 import 'services/settings.dart';
+import 'services/updater.dart';
 import 'ui/composer.dart';
 import 'ui/file_sheet.dart';
 import 'ui/habit_page.dart';
 import 'ui/habits_page.dart';
 import 'ui/media.dart';
+import 'ui/meeting_sheet.dart';
+import 'ui/mentions.dart';
 import 'ui/note_page.dart';
+import 'ui/quick_page.dart';
 import 'ui/scope.dart';
 import 'ui/search_page.dart';
 import 'ui/settings_page.dart';
@@ -31,7 +35,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = await Settings.load();
   final notifier = PlatformNotifier();
-  final store = Store(settings: settings, notifier: notifier, clipper: Clipper(tempDir: (await getTemporaryDirectory()).path));
+  final temp = (await getTemporaryDirectory()).path;
+  final store = Store(settings: settings, notifier: notifier, clipper: Clipper(tempDir: temp), updater: Updater(settings: settings, tempDir: temp));
   if (settings.vault case final root?) unawaited(store.open(root));
   runApp(ChitraguptaApp(store: store, player: PlayerModel(), recorder: RecorderModel(notifier)));
 }
@@ -103,10 +108,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    Native.onShared(() async {
-      await _takeShares();
-      await _takeRecordings();
-    });
+    Native.listen(
+        shared: () async {
+          await _takeShares();
+          await _takeRecordings();
+        },
+        quick: _quick,
+        write: () {
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          _start(Capture.text);
+        },
+        closeQuick: _closeQuick);
     _store.notifier.onOpen = _openFrom;
     _store.addListener(_whenLoaded);
     WidgetsBinding.instance.addPostFrameCallback((_) => _whenLoaded());
@@ -117,6 +129,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _store.removeListener(_whenLoaded);
     _capture.dispose();
+    _quickText.dispose();
     super.dispose();
   }
 
@@ -130,11 +143,35 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     await _takeLostPhotos();
     await _takeRecordings();
     unawaited(_store.resumeWaiting());
+    unawaited(_store.updater?.daily());
+    if (_store.settings.quickKey) unawaited(Native.stayNearClock(true));
     try {
       if (await _store.notifier.launchedFrom() case final payload?) _openFrom(payload);
     } catch (e) {
       debugPrint('Launch: $e');
     }
+  }
+
+  // --- Ctrl+Alt+N on Windows ---
+
+  final _quickText = LinkController();
+  Route<void>? _quickRoute;
+
+  Future<void> _quick() async {
+    if (_quickRoute != null) return unawaited(Native.quickReady()); // already open: only bring it forward
+    final route = _quickRoute = QuickPage.route(_quickText);
+    await Navigator.of(context).push(route);
+    _quickRoute = null;
+    await Native.quickDone();
+  }
+
+  /// The small window's own close button: the pages opened from it go too.
+  void _closeQuick() {
+    final route = _quickRoute;
+    if (route == null) return;
+    final nav = Navigator.of(context);
+    nav.popUntil((r) => r == route || r.isFirst);
+    if (route.isCurrent) nav.pop();
   }
 
   /// What the widget recorded and could not file by itself.
@@ -187,11 +224,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (state != AppLifecycleState.resumed || _store.vault == null) return;
     // Obsidian or a sync may have changed files while we were away.
     unawaited(_store.refresh().then((_) => _takeRecordings()).then((_) => _store.resumeWaiting()));
+    unawaited(_store.updater?.daily());
   }
 
   void _openFrom(String payload) {
     if (!mounted) return;
+    unawaited(Native.showWindow());
     final stem = payload.split(':').skip(1).join(':');
+    if (payload.startsWith('join:')) {
+      if (_store.byStem(stem) case final n?) unawaited(joinMeeting(context, n));
+      return;
+    }
     if (payload.startsWith('note:')) {
       if (_store.byStem(stem) case final n?) openNote(context, n);
     } else if (_store.habits.where((h) => h.stem == stem).firstOrNull case final h?) {

@@ -50,8 +50,11 @@ bool FlutterWindow::OnCreate() {
   // The Dart side is lib/services/native.dart.
   channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "chitragupta/native", &flutter::StandardMethodCodec::GetInstance());
+  auto tell = [this](const char* what) { return [this, what] { if (channel_) channel_->InvokeMethod(what, nullptr); }; };
+  desk_ = std::make_unique<Desk>(GetHandle(), tell("quick"), tell("write"), tell("closeQuick"));
   channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     const auto* text = std::get_if<std::string>(call.arguments());
+    const auto* on = std::get_if<bool>(call.arguments());
     if (call.method_name() == "hasPasted") {
       result->Success(flutter::EncodableValue(clipboard::HasMedia()));
     } else if (call.method_name() == "pasted" && text) {
@@ -60,6 +63,19 @@ bool FlutterWindow::OnCreate() {
       result->Success(flutter::EncodableValue(out));
     } else if (call.method_name() == "copyPhoto" && text) {
       result->Success(flutter::EncodableValue(clipboard::WritePhoto(GetHandle(), Wide(*text))));
+    } else if (call.method_name() == "version") {
+      result->Success(flutter::EncodableValue(std::string(FLUTTER_VERSION)));
+    } else if (call.method_name() == "stay" && on) {
+      result->Success(flutter::EncodableValue(desk_->Stay(*on)));
+    } else if (call.method_name() == "show") {
+      desk_->Show();
+      result->Success();
+    } else if (call.method_name() == "quickReady") {
+      desk_->QuickReady();
+      result->Success();
+    } else if (call.method_name() == "quickDone") {
+      desk_->QuickDone();
+      result->Success();
     } else {
       result->NotImplemented();
     }
@@ -79,6 +95,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  desk_ = nullptr;
   channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -91,6 +108,9 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // First: closing the window may only put it near the clock.
+  if (desk_ && desk_->Handle(message, wparam, lparam)) return 0;
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:chitragupta/core/meeting.dart';
 import 'package:chitragupta/core/dates.dart';
 import 'package:chitragupta/core/habit.dart';
 import 'package:chitragupta/core/note.dart';
@@ -559,7 +561,7 @@ void main() {
     await settle(t);
     await t.tap(find.text('10'));
     await settle(t);
-    expect(find.text('Due'), findsNWidgets(2));
+    expect(find.text('Due'), findsOneWidget);
     expect(find.text(clock(later)), findsOneWidget);
     expect(find.text('Walk'), findsNothing);
     await shot(t, 'calendar_later');
@@ -580,5 +582,128 @@ void main() {
     await t.tap(find.text('On keeping records'));
     await settle(t);
     await shot(t, 'article');
+  });
+
+  testWidgets('plan a call from +, and see it on Today', (t) async {
+    await open(t);
+    await t.tap(find.text('Inbox').last);
+    await settle(t);
+    await t.tap(find.byTooltip('Attach or add'));
+    await settle(t);
+    await t.ensureVisible(find.text('Meeting or call'));
+    await t.tap(find.text('Meeting or call'));
+    await settle(t);
+    await t.tap(find.text('Call'));
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'Asha');
+    await settle(t);
+    await shot(t, 'meeting_sheet');
+    await t.ensureVisible(find.widgetWithText(TextField, 'Paste an invitation, or type a number'));
+    await t.enterText(find.widgetWithText(TextField, 'Paste an invitation, or type a number'), '+91 98250 00000');
+    await t.tap(find.text('Plan call'));
+    await until(t, () => h.store.notes.isNotEmpty);
+    final n = h.store.notes.single;
+    expect((n.title, n.people.single, n.meeting!.call, n.meeting!.button), ('Call with Asha', 'Asha', true, 'Call'));
+    await t.runAsync(() => h.store.update(n, (x) => x.meeting = Meeting(dateOnly(DateTime.now()).add(const Duration(hours: 23, minutes: 58)), minutes: 45, call: true, join: x.meeting!.join)));
+    await t.tap(find.text('Today').last);
+    await settle(t);
+    expect(find.text('Meetings'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Call'), findsOneWidget);
+    await shot(t, 'today_meeting');
+    await t.tap(find.text('Call with Asha'));
+    await settle(t);
+    expect(find.text('Record'), findsOneWidget);
+    await shot(t, 'meeting_note');
+  });
+
+  testWidgets('a task made to repeat, from its menu', (t) async {
+    await open(t, seed: () async {
+      final n = await h.store.addChecklist('Garden', ['Water plants']);
+      expect(n.tasks, hasLength(1));
+    });
+    await t.tap(find.text('Inbox').last);
+    await settle(t);
+    await t.tap(find.text('Garden'));
+    await settle(t);
+    await t.tap(find.byTooltip('Task options'));
+    await settle(t);
+    await t.tap(find.text('Remind me'));
+    await settle(t);
+    await t.tap(find.text('Weekly'));
+    await settle(t);
+    await t.tap(find.text('Mon'));
+    await t.tap(find.text('Thu'));
+    await settle(t);
+    await shot(t, 'repeat_sheet');
+    await t.tap(find.text('Tomorrow morning'));
+    await until(t, () => h.store.notes.single.tasks.single.repeat != null);
+    final task = h.store.notes.single.tasks.single;
+    expect(task.repeat!.rule, 'every week on Monday, Thursday');
+    expect([1, 4], contains(task.due!.weekday));
+    await t.tap(find.byType(Checkbox));
+    await until(t, () => h.store.notes.single.tasks.length == 2);
+    expect(find.textContaining('Every Mon, Thu'), findsNWidgets(2));
+    await shot(t, 'repeat_note');
+  });
+
+  testWidgets('suggested tasks are added or dismissed one by one', (t) async {
+    await open(t, seed: () async {
+      final v = await h.store.addVoice(h.file('a.m4a').path, length: const Duration(seconds: 94));
+      await h.store.update(v, (n) => n.transcript = 'આવતીકાલે સવારે રવિ સાથે વાત કરવી. કાગળ ખરીદવો.');
+      h.store.settings.suggestions = {v.stem: [(text: 'રવિ સાથે વાત કરવી', due: addDays(DateTime.now(), 1)), (text: 'કાગળ ખરીદવો', due: null)]};
+      await h.store.refresh();
+    });
+    await t.tap(find.text('Inbox').last);
+    await settle(t);
+    await t.tap(find.text('2 suggested tasks'));
+    await settle(t);
+    await shot(t, 'suggested');
+    await t.tap(find.byTooltip('Add “રવિ સાથે વાત કરવી”'));
+    await until(t, () => h.store.notes.single.tasks.isNotEmpty);
+    await t.tap(find.byTooltip('Dismiss “કાગળ ખરીદવો”'));
+    await settle(t);
+    expect(find.text('Suggested tasks'), findsNothing);
+    expect(h.store.notes.single.tasks.single.due, isNotNull);
+  });
+
+  testWidgets('Ctrl+Alt+N: a small window that saves to the Inbox and goes', (t) async {
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final told = <String>[];
+    m.setMockMethodCallHandler(const MethodChannel('chitragupta/native'), (c) async {
+      told.add(c.method);
+      return c.method.startsWith('take') ? <Object?>[] : null;
+    });
+    Future<void> from(String what) async => t.runAsync(() async => m.handlePlatformMessage('chitragupta/native', const StandardMethodCodec().encodeMethodCall(MethodCall(what)), (_) {}));
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await open(t, seed: sample, size: const Size(1180, 780));
+      final before = h.store.inbox.length;
+      t.view.physicalSize = const Size(1240, 600);
+      await from('quick');
+      await settle(t);
+      expect(told, contains('quickReady'));
+      expect(find.text('Quick note to your Inbox'), findsOneWidget);
+      await shot(t, 'quick');
+      await t.enterText(find.byType(TextField).last, 'Half a thought');
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(t);
+      expect(told.where((x) => x == 'quickDone'), hasLength(1));
+      await from('quick');
+      await settle(t);
+      expect(find.text('Half a thought'), findsOneWidget, reason: 'closing it loses nothing');
+      await t.tap(find.byTooltip('Save'));
+      await until(t, () => h.store.inbox.length > before);
+      expect(find.text('Quick note to your Inbox'), findsNothing);
+      expect(told.where((x) => x == 'quickDone'), hasLength(2));
+      await from('quick');
+      await settle(t);
+      await t.tap(find.byTooltip('Attach or add'));
+      await settle(t);
+      await from('closeQuick');
+      await settle(t);
+      expect(find.text('Quick note to your Inbox'), findsNothing);
+      expect(told.where((x) => x == 'quickDone'), hasLength(3));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }

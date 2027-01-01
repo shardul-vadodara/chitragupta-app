@@ -6,9 +6,11 @@ import '../core/tasks.dart';
 import 'calendar_page.dart';
 import 'composer.dart';
 import 'habits_page.dart';
+import 'meeting_sheet.dart';
 import 'note_page.dart';
 import 'note_card.dart';
 import 'scope.dart';
+import 'update_banner.dart';
 
 /// The day at a glance: capture, today's tasks, what is due, and habits.
 class TodayPage extends StatelessWidget {
@@ -21,7 +23,7 @@ class TodayPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.store, c = context.colors, now = DateTime.now(), today = dateOnly(now), tomorrow = addDays(today, 1);
-    final bundle = store.bundle(today), left = store.leftOver(today), inbox = store.toFile;
+    final bundle = store.bundle(today), left = store.leftOver(today), inbox = store.toFile, meetings = store.meetingsOn(today);
     // Dated tasks and reminders from anywhere, late ones included.
     final due = <(DateTime, Note, Task?)>[
       for (final n in store.notes) ...[
@@ -32,7 +34,8 @@ class TodayPage extends StatelessWidget {
       ],
     ]..sort((a, b) => a.$1.compareTo(b.$1));
     final habits = store.habits.where((h) => h.asked(today) && !today.isBefore(h.start)).toList();
-    final tasks = bundle?.tasks ?? const <Task>[], done = tasks.where((t) => t.done).length;
+    // The next turn of a repeating task waits here for its day.
+    final tasks = [for (final t in bundle?.tasks ?? const <Task>[]) if (t.done || t.due == null || t.due!.isBefore(tomorrow)) t], done = tasks.where((t) => t.done).length;
 
     Widget section(String title, {Widget? trailing, required Widget child}) => Padding(
           padding: const EdgeInsets.only(bottom: 14),
@@ -94,6 +97,7 @@ class TodayPage extends StatelessWidget {
                 ],
               ]),
               const SizedBox(height: 14),
+              const UpdateBanner(),
               if (inbox > 0)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 14),
@@ -108,6 +112,7 @@ class TodayPage extends StatelessWidget {
                         onTap: openInboxTab),
                   ),
                 ),
+              if (meetings.isNotEmpty) section('Meetings', child: Column(children: [for (final n in meetings) MeetingTile(note: n)])),
               section(
                 'Tasks',
                 trailing: bundle == null
@@ -119,7 +124,7 @@ class TodayPage extends StatelessWidget {
                       padding: const EdgeInsets.only(bottom: 6, right: 4),
                       child: LinearProgressIndicator(value: done / tasks.length, minHeight: 6, borderRadius: BorderRadius.circular(3), semanticsLabel: 'Tasks done today'),
                     ),
-                  if (bundle != null) TaskList(note: bundle),
+                  if (bundle != null) TaskList(note: bundle, before: tomorrow),
                   if (left.isNotEmpty)
                     Align(
                         alignment: Alignment.centerLeft,
@@ -141,9 +146,9 @@ class TodayPage extends StatelessWidget {
                               contentPadding: const EdgeInsets.only(left: 12, right: 4),
                               leading: Icon(Icons.notifications_none, color: at.isBefore(now) ? c.error : c.tertiary),
                               title: Text(n.label, maxLines: 2, overflow: TextOverflow.ellipsis),
-                              subtitle: Text(whenLabel(at, now), style: TextStyle(color: at.isBefore(now) ? c.error : null)),
+                              subtitle: Text([whenLabel(at, now), ?n.repeat?.label].join(' · '), style: TextStyle(color: at.isBefore(now) ? c.error : null)),
                               trailing: IconButton(
-                                  tooltip: 'Done with this reminder', icon: const Icon(Icons.check), onPressed: () => attempt(context, 'Saving', () => store.update(n, (x) => x.reminder = null))),
+                                  tooltip: 'Done with this reminder', icon: const Icon(Icons.check), onPressed: () => attempt(context, 'Saving', () => store.doneReminder(n))),
                               onTap: () => openNote(context, n)),
                   ]),
                 ),

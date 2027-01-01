@@ -9,7 +9,9 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../data/store.dart';
 import '../services/native.dart';
 import '../services/sarvam.dart';
+import '../services/updater.dart';
 import 'scope.dart';
+import 'update_banner.dart';
 
 /// Asks for the folder, and first for the right to use it. The vault is an
 /// ordinary folder that Obsidian and sync apps write to as well, which on
@@ -128,6 +130,18 @@ class _SettingsPageState extends State<SettingsPage> {
                     if (ok == false && context.mounted) context.say('Hold an empty spot on the home screen, choose Widgets, then Chitragupta');
                   }),
             ],
+            if (Platform.isWindows) ...[
+              heading('Quick capture'),
+              SwitchListTile(
+                  title: const Text('Ctrl+Alt+N from any program'),
+                  subtitle: const Text('Opens a small window to type, paste or speak. Closing the app then leaves it near the clock; to end it, right-click its icon there'),
+                  value: s.quickKey,
+                  onChanged: (v) async {
+                    setState(() => s.quickKey = v);
+                    final ok = await Native.stayNearClock(v);
+                    if (!ok && context.mounted) context.say('Another program uses Ctrl+Alt+N, so it does not work here');
+                  }),
+            ],
             if (isPhone) ...[
               heading('Web clipper'),
               ListTile(
@@ -165,6 +179,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
             SwitchListTile(title: const Text('Transcribe new recordings'), subtitle: const Text('Otherwise tap the captions button on a note'), value: s.autoTranscribe, onChanged: (v) => setState(() => s.autoTranscribe = v)),
+            SwitchListTile(title: const Text('Suggest tasks'), subtitle: const Text('Sends each new transcript to Sarvam to look for tasks. You choose which to add'), value: s.suggestTasks, onChanged: (v) => setState(() => s.suggestTasks = v)),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: DropdownButtonFormField<String>(
@@ -187,10 +202,51 @@ class _SettingsPageState extends State<SettingsPage> {
                   }),
             ),
             heading('About'),
+            if (context.readStore.updater case final u?) _Updates(updater: u),
             ListTile(leading: const Icon(Icons.description_outlined), title: const Text('Licences'), onTap: () => showLicensePage(context: context, applicationName: 'Chitragupta', applicationLegalese: 'Free software under the GNU GPL, version 3 or later')),
           ]),
         ),
       ),
     );
+  }
+}
+
+class _Updates extends StatefulWidget {
+  const _Updates({required this.updater});
+  final Updater updater;
+  @override
+  State<_Updates> createState() => _UpdatesState();
+}
+
+class _UpdatesState extends State<_Updates> {
+  bool _looking = false;
+
+  Future<void> _look() async {
+    setState(() => _looking = true);
+    final ok = await attempt(context, 'Checking', () async {
+      await widget.updater.check();
+      return true;
+    });
+    if (!mounted) return;
+    setState(() => _looking = false);
+    if (ok == true && widget.updater.found == null) context.say('You have the latest version');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.readStore.settings;
+    return Column(children: [
+      const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: UpdateBanner()),
+      FutureBuilder(
+        future: Native.version(),
+        builder: (context, v) => ListTile(
+            leading: const Icon(Icons.info_outline),
+            title: Text('Version ${v.data ?? ''}'),
+            subtitle: const Text('Tap to check for a newer one'),
+            trailing: _looking ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)) : null,
+            onTap: _looking ? null : _look),
+      ),
+      SwitchListTile(title: const Text('Check for updates'), subtitle: const Text('Asks GitHub once a day'), value: s.checkUpdates, onChanged: (v) => setState(() => s.checkUpdates = v)),
+    ]);
   }
 }

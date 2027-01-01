@@ -1,6 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/testing.dart';
+import 'package:crypto/crypto.dart';
+import 'package:chitragupta/services/updater.dart';
+import 'package:chitragupta/core/repeat.dart';
+import 'package:chitragupta/core/meeting.dart';
 import 'package:chitragupta/core/dates.dart';
 import 'package:chitragupta/core/filter.dart';
 import 'package:chitragupta/core/habit.dart';
@@ -439,6 +444,64 @@ void main() {
       h.end();
     });
 
+    group('tasks from a transcript', () {
+      Future<http.Response> both(http.Request r) async {
+        if (r.url.path != '/v1/chat/completions') return sarvam(r);
+        final asked = jsonDecode(r.body) as Map;
+        expect(asked['model'], 'sarvam-105b');
+        expect('${asked['messages']}', contains('ટૂંકી નોંધ'));
+        return http.Response.bytes(utf8.encode(jsonEncode({
+          'choices': [
+            {'message': {'role': 'assistant', 'content': jsonEncode({'tasks': [{'text': 'Call Ravi', 'due': null}, {'text': 'Buy paper', 'due': null}]})}}
+          ]
+        })), 200);
+      }
+
+      test('wait for a yes, and outlast a restart', () async {
+        final h = await Harness.start(key: 'k', web: both);
+        final v = await h.store.addVoice(h.file('a.m4a').path, length: const Duration(seconds: 9));
+        await settle(h, v.stem);
+        for (var i = 0; i < 100 && h.store.suggestionsFor(v).isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(h.store.byStem(v.stem)!.tasks, isEmpty, reason: 'nothing is added by itself');
+        await h.store.refresh();
+        final list = h.store.suggestionsFor(v);
+        expect([for (final s in list) s.text], ['Call Ravi', 'Buy paper']);
+        await h.store.takeSuggestions(v, [list.first]);
+        h.store.dropSuggestions(v, [list.last]);
+        expect([for (final t in h.store.byStem(v.stem)!.tasks) t.text], ['Call Ravi']);
+        expect(h.store.suggestionsFor(v), isEmpty);
+        expect(h.store.settings.suggestions, isEmpty);
+        h.end();
+      });
+
+      test('a failure leaves the transcript, and options not taken are dropped', () async {
+        var asked = 0;
+        final h = await Harness.start(key: 'k', web: (r) async => r.url.path != '/v1/chat/completions' ? sarvam(r) : (asked++, http.Response('{"error":{"message":"no"}}', 400)).$2);
+        final v = await h.store.addVoice(h.file('a.m4a').path, length: const Duration(seconds: 9));
+        await settle(h, v.stem);
+        await h.store.settled();
+        for (var i = 0; i < 100 && asked < 2; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        await h.store.settled();
+        expect((h.store.byStem(v.stem)!.transcript, asked, h.store.work[v.stem]), ('ટૂંકી નોંધ', 2, null));
+        h.end();
+      });
+
+      test('never for a private note, nor when switched off', () async {
+        final h = await Harness.start(key: 'k', web: (r) => r.url.path == '/v1/chat/completions' ? fail('sent') : sarvam(r));
+        h.store.settings.suggestTasks = false;
+        final v = await h.store.addVoice(h.file('a.m4a').path, length: const Duration(seconds: 9));
+        await settle(h, v.stem);
+        await h.store.settled();
+        final p = await h.store.update(v, (n) => n.excludeFromAi = true);
+        expect(await h.store.suggest(p), 0);
+        h.end();
+      });
+    });
+
     test('a note marked private is never sent', () async {
       final h = await Harness.start(key: 'k', web: (_) => fail('sent'));
       h.store.settings.autoTranscribe = false;
@@ -446,6 +509,110 @@ void main() {
       final p = await h.store.update(a, (n) => n.excludeFromAi = true);
       await h.store.transcribe(p);
       expect(h.store.work, isEmpty);
+      h.end();
+    });
+  });
+
+  test('a meeting: with its person, recorded in the same note, a second time beside it', () async {
+    final h = await Harness.start();
+    final at = DateTime.now().add(const Duration(hours: 3));
+    final n = await h.store.addMeeting(Meeting(at), people: ['Asha']);
+    expect((n.title, n.isInbox), ('Meeting with Asha', false));
+    expect(h.store.threads.single.id.name, 'Asha');
+    final r = await h.store.recordInto(n, h.file('a.m4a').path, length: const Duration(minutes: 40));
+    expect((r.stem, r.hasMedia, r.duration, r.meeting!.minutes), (n.stem, true, const Duration(minutes: 40), 30));
+    await h.store.refresh();
+    expect(h.store.allNotes, hasLength(1));
+    final second = await h.store.recordInto(n, h.file('b.m4a').path, length: const Duration(minutes: 2));
+    expect([...second.refs, ...second.people], [n.stem, 'Asha']);
+    expect(h.store.byStem(n.stem)!.duration, const Duration(minutes: 40));
+    final alone = await h.store.addMeeting(Meeting(at));
+    expect((alone.isInbox, h.store.toFile), (true, 0), reason: 'one still to come need not be filed yet');
+    h.end();
+  });
+
+  test('a repeating task and reminder move on when done', () async {
+    final h = await Harness.start();
+    final today = dateOnly(DateTime.now()), at = addDays(DateTime(today.year, today.month, today.day, 9), -2);
+    await h.store.addTasks(today, ['Water plants']);
+    await h.store.updateTask(h.store.bundle(today)!, h.store.bundle(today)!.tasks.single, (t) => t
+      ..due = at
+      ..repeat = Repeat.parse('every day'));
+    await h.store.tickTask(h.store.bundle(today)!, h.store.bundle(today)!.tasks.single, true);
+    final tasks = h.store.bundle(today)!.tasks;
+    expect([for (final t in tasks) t.done], [true, false]);
+    expect(tasks.last.due!.isAfter(DateTime.now()), isTrue);
+    final n = await h.store.addText('Pay rent');
+    await h.store.update(n, (x) => x
+      ..reminder = at
+      ..repeat = Repeat.parse('every month'));
+    await h.store.doneReminder(n);
+    expect(h.store.byStem(n.stem)!.reminder!.isAfter(DateTime.now()), isTrue);
+    await h.store.update(n, (x) => x.repeat = null);
+    await h.store.doneReminder(n);
+    expect(h.store.byStem(n.stem)!.reminder, isNull);
+    h.end();
+  });
+
+  group('updates', () {
+    final file = List<int>.generate(5000, (i) => i % 251);
+    Map<String, Object?> release(String tag, {String? sum, int? size}) => {
+          'tag_name': tag,
+          'assets': [
+            {'name': 'chitragupta-windows.zip', 'size': 1, 'digest': 'sha256:${'0' * 64}', 'browser_download_url': 'https://github.com/shardul-vadodara/chitragupta-app/releases/download/$tag/chitragupta-windows.zip'},
+            {
+              'name': 'chitragupta-android.apk',
+              'size': size ?? file.length,
+              'digest': 'sha256:${sum ?? sha256.convert(file)}',
+              'browser_download_url': 'https://github.com/shardul-vadodara/chitragupta-app/releases/download/$tag/chitragupta-android.apk',
+            },
+          ],
+        };
+    Future<(Harness, Updater, List<Uri>)> start(Map<String, Object?> Function() latest) async {
+      final asked = <Uri>[];
+      final h = await Harness.start();
+      final client = MockClient((r) async {
+        asked.add(r.url);
+        return r.url.host == 'api.github.com' ? http.Response(jsonEncode(latest()), 200) : http.Response.bytes(file, 200);
+      });
+      return (h, Updater(settings: h.store.settings, tempDir: '${h.dir.path}/.cache', client: client, installed: '1.9.2', phone: true), asked);
+    }
+
+    test('later means later, not longer or alphabetical', () {
+      expect(isNewer('1.10.0', '1.9.2'), isTrue);
+      expect(isNewer('1.4.0', '1.4.0+9'), isFalse);
+      expect(isNewer('1.3.9', '1.4.0'), isFalse);
+    });
+
+    test('found once a day, downloaded and checked', () async {
+      final (h, u, asked) = await start(() => release('v1.10.0'));
+      await u.daily();
+      await u.daily();
+      expect(asked, hasLength(1));
+      expect((u.found!.version, u.ready), ('1.10.0', false));
+      await u.download();
+      expect((u.ready, u.progress), (true, null));
+      expect(File('${h.dir.path}/.cache/update/chitragupta-1.10.0.apk').readAsBytesSync(), file);
+      h.end();
+    });
+
+    test('one that arrives changed is refused', () async {
+      for (final bad in [release('v2.0.0', sum: 'a' * 64), release('v2.0.0', size: 4000)]) {
+        final (h, u, _) = await start(() => bad);
+        await u.check();
+        await expectLater(u.download(), throwsA(isA<HttpException>()));
+        expect((u.ready, u.progress), (false, null));
+        h.end();
+      }
+    });
+
+    test('nothing is offered without files, from elsewhere, or for the same version', () async {
+      expect(Updater.read({'tag_name': 'v2.0.0', 'assets': <Object>[]}, phone: true), isNull);
+      final other = release('v2.0.0');
+      ((other['assets']! as List).last as Map)['browser_download_url'] = 'https://example.com/chitragupta-android.apk';
+      expect(Updater.read(other, phone: true), isNull);
+      final (h, u, _) = await start(() => release('v1.9.2'));
+      expect(await u.check(), isNull);
       h.end();
     });
   });

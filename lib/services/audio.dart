@@ -30,13 +30,16 @@ class RecorderModel extends ChangeNotifier {
   Timer? _tick;
   StreamSubscription<Amplitude>? _amp;
 
+  /// The note a recording is for, by stem. Null for one that makes its own.
+  String? into;
+
   bool active = false;
   bool paused = false;
   final levels = <double>[]; // 0 to 1, latest last
   Duration get elapsed => _watch.elapsed;
 
   /// Null when it started; otherwise why it did not, in words to show.
-  Future<String?> start() async {
+  Future<String?> start({String? into}) async {
     if (active) return null;
     final rec = _rec ??= AudioRecorder();
     try {
@@ -64,6 +67,7 @@ class RecorderModel extends ChangeNotifier {
       return 'Recording could not start: $e';
     }
     active = true;
+    this.into = into;
     paused = false;
     levels.clear();
     _watch
@@ -111,6 +115,7 @@ class RecorderModel extends ChangeNotifier {
 
   Future<void> _end() async {
     active = paused = false;
+    into = null;
     _watch.stop();
     _tick?.cancel();
     await _amp?.cancel();

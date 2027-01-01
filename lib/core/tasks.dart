@@ -1,13 +1,16 @@
 import 'dates.dart';
+import 'repeat.dart';
 
 /// One checkbox in a note's `## Tasks`: `- [ ] Call Ravi ⏰ 2026-12-20 09:00`.
+/// One that comes back has its rule before the time: `🔁 every week ⏰ …`.
 /// The time may be a stretch of the day, `14:00-15:30`; its end is kept.
 class Task {
-  Task(this.text, {this.done = false, this.due, this.minutes, this.line, this.indent = ''});
+  Task(this.text, {this.done = false, this.due, this.minutes, this.repeat, this.line, this.indent = ''});
   String text;
   bool done;
   DateTime? due;
   int? minutes;
+  Repeat? repeat;
   final int? line; // where it stood in the section; null for a new one
   final String indent;
 
@@ -18,6 +21,8 @@ const defaultReminderHour = 9;
 final _box = RegExp(r'^([ \t]*)[-*+][ \t]+\[([ xX])\][ \t]*(.*?)[ \t]*$');
 final _due = RegExp(
     r'[ \t]*⏰[ \t]*(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?:[ \t]*[-–][ \t]*(\d{1,2}):(\d{2}))?)?[ \t]*$');
+
+final _again = RegExp(r'[ \t]*🔁[ \t]*([^🔁⏰]+)$', unicode: true);
 
 List<Task> parseTasks(String section) {
   final out = <Task>[];
@@ -38,16 +43,21 @@ List<Task> parseTasks(String section) {
       }
       text = text.substring(0, d.start);
     }
+    Repeat? repeat;
+    if (_again.firstMatch(text) case final r?) {
+      repeat = Repeat.parse(r[1]);
+      if (repeat != null) text = text.substring(0, r.start);
+    }
     if (text.trim().isEmpty) continue;
-    out.add(Task(text.trim(), done: m[2] != ' ', due: due, minutes: minutes, line: i, indent: m[1]!));
+    out.add(Task(text.trim(), done: m[2] != ' ', due: due, minutes: minutes, repeat: repeat, line: i, indent: m[1]!));
   }
   return out;
 }
 
 String _render(Task t) {
-  var when = '';
+  var when = t.repeat == null ? '' : ' 🔁 ${t.repeat!.rule}';
   if (t.due case final d?) {
-    when = ' ⏰ ${isoMinute(d)}';
+    when += ' ⏰ ${isoMinute(d)}';
     if (t.minutes case final len?) {
       final end = d.add(Duration(minutes: len));
       if (end.day == d.day) when += '-${two(end.hour)}:${two(end.minute)}';
@@ -71,6 +81,19 @@ String mergeTasks(String section, List<Task> tasks) {
     for (final t in tasks)
       if (!kept.containsValue(t) && t.text.trim().isNotEmpty) _render(t),
   ].join('\n');
+}
+
+/// Ticks or unticks [t], one of [tasks]. A repeating task ticked leaves its
+/// next turn in the list; unticked, it takes that turn back.
+List<Task> tick(List<Task> tasks, Task t, bool done, DateTime now) {
+  t.done = done;
+  final rule = t.repeat;
+  if (rule == null) return tasks;
+  bool next(Task x) => !identical(x, t) && !x.done && x.text == t.text && x.repeat == rule;
+  if (!done) return [...tasks.where((x) => !next(x))];
+  if (tasks.any(next)) return tasks;
+  final from = t.due ?? DateTime(now.year, now.month, now.day, defaultReminderHour);
+  return [...tasks, Task(t.text, due: rule.next(from, now), minutes: t.minutes, repeat: rule)];
 }
 
 /// "Buy milk\n- [ ] Call Ravi\n2. Pay rent" as three task texts.

@@ -26,7 +26,7 @@ class Template {
     for (final line in fillIn(fm.body, n.created, n.title).split('\n')) {
       final t = RegExp(r'^\s*[-*+] \[.\] ').hasMatch(line) ? parseTasks('$line\n').firstOrNull : null;
       if (t != null) {
-        tasks.add(Task(t.text, due: t.due, minutes: t.minutes));
+        tasks.add(Task(t.text, due: t.due, minutes: t.minutes, repeat: t.repeat));
       } else {
         // "## " begins the note's own sections.
         lines.add(line.startsWith('## ') ? '#$line' : line);
