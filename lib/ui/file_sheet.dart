@@ -39,8 +39,8 @@ class _FileSheetState extends State<FileSheet> {
 
   void _toggle(ThreadId id) => setState(() {
         if (_to.remove(id)) return;
-        // One project and one event; any number of people.
-        if (id.kind != ThreadKind.person) _to.removeWhere((t) => t.kind == id.kind);
+        // One project and one event; any number of the rest.
+        if (id.kind.single) _to.removeWhere((t) => t.kind == id.kind);
         _to.add(id);
         _find.clear();
       });
@@ -60,7 +60,7 @@ class _FileSheetState extends State<FileSheet> {
     final ok = await attempt(context, 'Filing', () async {
       await store.updateAll(widget.notes, (n) {
         // With several notes the sheet adds to what each has.
-        if (_one || _to.isNotEmpty) fileNote(n, _one ? _to : {...threadsOf(n).where((t) => t.kind == ThreadKind.person || !_to.any((x) => x.kind == t.kind)), ..._to});
+        if (_one || _to.isNotEmpty) fileNote(n, _one ? _to : {...threadsOf(n).where((t) => !t.kind.single || !_to.any((x) => x.kind == t.kind)), ..._to});
         n.tags = _one ? _tags.toList() : {...n.tags, ..._tags}.toList();
         if (_whenTouched) {
           n.reminder = _when;
@@ -95,7 +95,7 @@ class _FileSheetState extends State<FileSheet> {
                 controller: _find,
                 onChanged: (_) => setState(() {}),
                 textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Find or create a project, person or event', border: OutlineInputBorder()),
+                decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: 'Find or create a ${threadWords()}', border: const OutlineInputBorder()),
               ),
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 4, children: [
@@ -108,7 +108,7 @@ class _FileSheetState extends State<FileSheet> {
                       ActionChip(avatar: Icon(Icons.add, size: 18, color: c.primary), label: Text('${threadWord(k)} “$name”'), onPressed: () => _toggle(ThreadId(k, name))),
               ]),
               if (q.isEmpty && _to.isEmpty && found.isEmpty)
-                Text('Type a name above to start your first project, person or event.', style: context.text.bodyMedium?.copyWith(color: c.onSurfaceVariant)),
+                Text('Type a name above to start your first ${threadWords()}.', style: context.text.bodyMedium?.copyWith(color: c.onSurfaceVariant)),
               heading('Tags'),
               TextField(
                 controller: _tag,

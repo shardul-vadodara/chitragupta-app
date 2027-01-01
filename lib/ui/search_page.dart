@@ -46,9 +46,9 @@ class _SearchPageState extends State<SearchPage> {
   Future<void> _thread() async {
     final store = context.readStore;
     final id = await showSheet<ThreadId>(
-        context, (_) => PickSheet(hint: 'Find a project, person or event', none: 'No threads yet', items: [for (final t in store.threads) if (!_f.threads.contains(t.id)) (t.id, t.id.name, threadIcon(t.id.kind))]));
-    // A note has one project and one event, but may have many people.
-    if (id != null) _set(_f.copy(threads: {for (final t in _f.threads) if (id.kind == ThreadKind.person || t.kind != id.kind) t, id}));
+        context, (_) => PickSheet(hint: 'Find a ${threadWords()}', none: 'No threads yet', items: [for (final t in store.threads) if (!_f.threads.contains(t.id)) (t.id, t.id.name, threadIcon(t.id.kind))]));
+    // A note has one project and one event, but any number of the rest.
+    if (id != null) _set(_f.copy(threads: {for (final t in _f.threads) if (!id.kind.single || t.kind != id.kind) t, id}));
   }
 
   Future<void> _tag() async {
@@ -113,7 +113,7 @@ class _SearchPageState extends State<SearchPage> {
           preferredSize: const Size.fromHeight(52),
           child: SizedBox(
             height: 52,
-            child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+            child: ChipRow(children: [
               for (final t in _f.threads)
                 gap(InputChip(avatar: Icon(threadIcon(t.kind), size: 18), label: Text(t.name), selected: true, showCheckmark: false, onDeleted: () => _set(_f.copy(threads: {..._f.threads}..remove(t))))),
               for (final t in _f.tags) gap(InputChip(label: Text('#$t'), selected: true, showCheckmark: false, onDeleted: () => _set(_f.copy(tags: {..._f.tags}..remove(t))))),

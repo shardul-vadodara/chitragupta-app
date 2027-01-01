@@ -36,6 +36,9 @@ class Frontmatter {
   String body;
   final Map values;
 
+  /// [key] as this file writes it: `Place` and `place` are one property.
+  String spelt(String key) => _blocks.map((b) => b.$1).nonNulls.firstWhere((k) => k.toLowerCase() == key, orElse: () => key);
+
   /// Replaces [key] with [lines], or removes it when [lines] is null.
   void set(String key, List<String>? lines) {
     final i = _blocks.indexWhere((b) => b.$1 == key);

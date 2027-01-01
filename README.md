@@ -9,7 +9,7 @@ Speak it, write it, share it. A second brain for Android and Windows that keeps 
 - **Quick capture** (Windows): Ctrl+Alt+N opens a small window over any program to type, paste or speak. Once closed, the app stays near the clock so that this works. Turn it off in Settings.
 - **Transcripts**: recordings are transcribed by [Sarvam](https://www.sarvam.ai) with your own API key. It can also suggest the tasks you spoke of, which you add or dismiss one by one.
 - **File**: give notes a project, people, an event, tags or a reminder, one at a time or many together.
-- **Converse**: each project, person and event is a thread. Swipe a note to reply to it, or choose several and reply to them all.
+- **Converse**: each project, person and event is a thread. Add categories of your own, such as Place or Book. Swipe a note to reply to it, or choose several and reply to them all.
 - **Mention**: type `@` to link a person, project, event or note. Each shows where it is mentioned. Links typed in Obsidian count too.
 - **Views**: narrow a search by thread, tag, date or kind, and save it to the top of Threads.
 - **Today**: the day's tasks, what is due, and your habits.

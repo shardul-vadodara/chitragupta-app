@@ -66,7 +66,7 @@ class NoteFilter {
         if (m['threads'] case final List l)
           for (final t in l)
             if (t is Map)
-              if (ThreadKind.values.where((k) => k.name == t['kind']).firstOrNull case final kind?) ThreadId(kind, '${t['name'] ?? ''}'),
+              if (t['kind'] case final String kind) ThreadId(ThreadKind(kind), '${t['name'] ?? ''}'), // one of a deleted category finds nothing
       },
       tags: list('tags').toSet(),
       days: m['days'] is int ? m['days'] as int : null,

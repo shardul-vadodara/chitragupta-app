@@ -185,6 +185,7 @@ class Store extends ChangeNotifier {
     _files = {};
     habits = [];
     views = [];
+    categories = const [];
     _changed();
   }
 
@@ -198,6 +199,7 @@ class Store extends ChangeNotifier {
           if (!await Directory(v.root).exists()) throw FileSystemException('The folder is not there', v.root);
           final files = await v.scan(_files);
           final list = await v.loadHabits();
+          categories = await v.loadCategories(); // first: threads are read by them
           _started = await v.loadStarted();
           _pins = await v.loadKeys('pinned.json');
           _closed = await v.loadKeys('closed.json');
@@ -499,6 +501,21 @@ class Store extends ChangeNotifier {
   Future<void> startThread(ThreadId id) => _inTurn(() async {
         await vault!.addStarted(id);
         _started[id] = DateTime.now();
+        _changed();
+      });
+
+  /// Adds a category, or changes the name and icon of one there is.
+  Future<void> saveCategory(OwnKind c) => _inTurn(() async {
+        categories = await vault!.saveCategory(c);
+        _started = await vault!.loadStarted();
+        _changed();
+      });
+
+  /// Takes a category off the list. Notes keep what they say, so making it
+  /// again brings everything back.
+  Future<void> removeCategory(OwnKind c) => _inTurn(() async {
+        categories = await vault!.saveCategory(c, remove: true);
+        _started = await vault!.loadStarted();
         _changed();
       });
 

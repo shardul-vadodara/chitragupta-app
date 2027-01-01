@@ -1,4 +1,4 @@
-// People, projects and events are written as `[[links]]`, so backlinks and
+// People, projects, events and the user's own categories are written as `[[links]]`, so backlinks and
 // the graph in Obsidian work without any setup.
 
 String cleanName(String input) =>

@@ -229,7 +229,7 @@ class MentionHints extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                       child: Wrap(spacing: 8, runSpacing: 4, children: [
-                        for (final k in const [ThreadKind.person, ThreadKind.project, ThreadKind.event])
+                        for (final k in [ThreadKind.person, ThreadKind.project, ThreadKind.event, for (final c in categories) c.kind])
                           ActionChip(avatar: Icon(Icons.add, size: 18, color: c.primary), label: Text('${threadWord(k)} “$name”'), onPressed: () => _create(context, start, ThreadId(k, name))),
                       ]),
                     ),

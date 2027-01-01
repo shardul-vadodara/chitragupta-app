@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -110,3 +112,14 @@ Future<T?> showSheet<T>(BuildContext context, WidgetBuilder builder) => showModa
       constraints: const BoxConstraints(maxWidth: 640),
       builder: (c) => Padding(padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(c).bottom), child: builder(c)),
     );
+
+/// A row of chips longer than the screen, which a mouse can drag too.
+class ChipRow extends StatelessWidget {
+  const ChipRow({super.key, required this.children});
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(dragDevices: PointerDeviceKind.values.toSet(), scrollbars: false),
+        child: SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: children)),
+      );
+}

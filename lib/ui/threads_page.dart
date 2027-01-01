@@ -5,6 +5,7 @@ import '../core/links.dart';
 import '../core/note.dart';
 import '../core/threads.dart';
 import '../data/store.dart';
+import 'category_sheet.dart';
 import 'scope.dart';
 import 'stream_page.dart';
 import 'theme.dart';
@@ -116,12 +117,19 @@ class _ThreadsPageState extends State<ThreadsPage> {
     if (mounted) _go(id);
   }
 
+  Future<void> _category([OwnKind? was]) async {
+    final key = await editCategory(context, was);
+    if (key != null && mounted) setState(() => _kind = key.isEmpty ? null : ThreadKind(key));
+  }
+
   void _stream(String title, List<Note> Function(Store) pick, {bool composer = false, required String hint}) => Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => StreamPage(title: Text(title), pick: pick, composer: composer, empty: EmptyState(icon: Icons.notes, title: 'Nothing here yet', hint: hint))));
 
   @override
   Widget build(BuildContext context) {
     final store = context.store, c = context.colors, now = DateTime.now();
+    if (!ThreadKind.values.contains(_kind)) _kind = null; // deleted, perhaps on the other device
+    final own = _kind == null ? null : categoryOf(_kind!);
     final list = store.threads.where((t) => _kind == null || t.id.kind == _kind).toList();
     final split = MediaQuery.sizeOf(context).width >= 1000;
     final page = Scaffold(
@@ -130,9 +138,13 @@ class _ThreadsPageState extends State<ThreadsPage> {
       body: Column(children: [
         SizedBox(
           height: 48,
-          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
-            for (final (k, name) in [(null, 'All'), (ThreadKind.project, 'Projects'), (ThreadKind.person, 'People'), (ThreadKind.event, 'Events')])
+          child: ChipRow(children: [
+            for (final (k, name) in [(null, 'All'), (ThreadKind.project, 'Projects'), (ThreadKind.person, 'People'), (ThreadKind.event, 'Events'), for (final c in categories) (c.kind, c.label)]) ...[
               Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(name), selected: _kind == k, showCheckmark: false, onSelected: (_) => setState(() => _kind = k))),
+              if (own != null && own.kind == k)
+                Padding(padding: const EdgeInsets.only(right: 8), child: ActionChip(avatar: const Icon(Icons.edit_outlined, size: 18), label: const Text('Edit'), tooltip: 'Edit category', onPressed: () => _category(own))),
+            ],
+            ActionChip(avatar: const Icon(Icons.add, size: 18), label: const Text('Category'), tooltip: 'New category', onPressed: _category),
           ]),
         ),
         Expanded(
@@ -149,7 +161,7 @@ class _ThreadsPageState extends State<ThreadsPage> {
               const Divider(height: 12),
             ],
             if (list.isEmpty)
-              const Padding(padding: EdgeInsets.only(top: 40), child: EmptyState(icon: Icons.forum_outlined, title: 'No threads yet', hint: 'A thread gathers every note about one project, person or event.')),
+              Padding(padding: const EdgeInsets.only(top: 40), child: EmptyState(icon: _kind == null ? Icons.forum_outlined : threadIcon(_kind!), title: 'No threads yet', hint: 'A thread gathers every note about one ${own?.label ?? threadWords()}.')),
             for (final t in list)
               ListTile(
                 selected: split && _open == t.id,
@@ -212,15 +224,14 @@ class _NewThreadSheetState extends State<NewThreadSheet> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            SegmentedButton<ThreadKind>(
-                showSelectedIcon: false,
-                segments: [for (final k in ThreadKind.values) ButtonSegment(value: k, icon: Icon(threadIcon(k)), label: Text(threadWord(k)))],
-                selected: {_kind},
-                onSelectionChanged: (s) => setState(() => _kind = s.first)),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              for (final k in ThreadKind.values)
+                ChoiceChip(avatar: Icon(threadIcon(k), size: 18), label: Text(threadWord(k)), selected: _kind == k, showCheckmark: false, onSelected: (_) => setState(() => _kind = k)),
+            ]),
             const SizedBox(height: 14),
             TextField(controller: _name, autofocus: true, textCapitalization: TextCapitalization.words, onSubmitted: (_) => _done(), decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder())),
             const SizedBox(height: 14),
-            FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 50)), onPressed: _done, child: Text('Create ${threadWord(_kind).toLowerCase()}')),
+            FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 50)), onPressed: _done, child: Text('Create ${_kind.own ? threadWord(_kind) : _kind.name}')),
           ]),
         ),
       );

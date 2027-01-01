@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart';
 import 'package:chitragupta/core/meeting.dart';
@@ -391,6 +392,75 @@ void main() {
     await settle(t);
     await shot(t, 'habit');
     expect(find.text('Quiet morning'), findsWidgets);
+  });
+
+  testWidgets('a category is made, used, changed and deleted', (t) async {
+    await open(t, seed: () => h.store.addText('Trip plan'));
+    addTearDown(() => categories = const []);
+    await t.tap(find.text('Threads').last);
+    await settle(t);
+    await shot(t, 'category_row');
+    await t.ensureVisible(find.byTooltip('New category'));
+    await settle(t);
+    await t.tap(find.byTooltip('New category'));
+    await settle(t);
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'people');
+    await t.pump();
+    await t.tap(find.text('Create category'));
+    await t.pump();
+    expect(find.textContaining('already there'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'Place');
+    await t.tap(find.byTooltip('Icon: place'));
+    await settle(t);
+    await shot(t, 'category_new');
+    await t.tap(find.text('Create category'));
+    await until(t, () => categories.isNotEmpty);
+    await shot(t, 'category_empty');
+    await t.tap(find.text('New thread'));
+    await settle(t);
+    await shot(t, 'category_thread');
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'Somnath');
+    await t.tap(find.text('Create Place'));
+    await until(t, () => h.store.threads.isNotEmpty);
+    await t.pageBack();
+    await settle(t);
+
+    await t.tap(find.text('Inbox').last);
+    await settle(t);
+    await t.tap(find.text('File'));
+    await settle(t);
+    await t.tap(find.widgetWithText(FilterChip, 'Somnath'));
+    await t.pump();
+    await t.enterText(find.byType(TextField).hitTestable().first, 'Dwarka');
+    await settle(t);
+    await shot(t, 'category_file');
+    await t.tap(find.text('Place “Dwarka”'));
+    await settle(t);
+    await t.tap(find.text('Save'));
+    await until(t, () => h.store.inbox.isEmpty);
+    expect(threadsOf(h.store.notes.single).map((t) => t.name), ['Somnath', 'Dwarka']);
+
+    await t.tap(find.text('Threads').last);
+    await settle(t);
+    await shot(t, 'category_threads');
+    await t.ensureVisible(find.text('Projects'));
+    await t.drag(find.text('Projects'), const Offset(300, 0));
+    await settle(t);
+    final at = t.getCenter(find.text('Projects')).dx;
+    await t.drag(find.text('Projects'), const Offset(-60, 0), kind: PointerDeviceKind.mouse);
+    await settle(t);
+    expect(t.getCenter(find.text('Projects')).dx, lessThan(at), reason: 'a mouse moves the row');
+    await t.ensureVisible(find.byTooltip('Edit category'));
+    await settle(t);
+    await t.tap(find.byTooltip('Edit category'));
+    await settle(t);
+    await t.tap(find.byTooltip('Delete category'));
+    await until(t, () => categories.isEmpty);
+    expect(find.text('Somnath'), findsNothing);
+    await t.tap(find.text('Undo'));
+    await until(t, () => categories.isNotEmpty);
+    expect(find.text('Somnath'), findsOneWidget);
+    await shot(t, 'category_back');
   });
 
   testWidgets('a note is edited in place and saved on leaving', (t) async {

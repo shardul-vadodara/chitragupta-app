@@ -6,6 +6,7 @@ import 'links.dart';
 import 'meeting.dart';
 import 'repeat.dart';
 import 'tasks.dart';
+import 'threads.dart';
 
 /// Files that make the Markdown of the same name beside them a voice or video note.
 const mediaExtensions = [
@@ -21,6 +22,15 @@ enum NoteType { voice, video, text, todo, structured, clip, photo, document, jou
 /// Shared and unsorted notes sit in a project of this name until filed.
 const inboxName = 'Inbox';
 
+/// Properties with a meaning of their own, here or in Obsidian.
+const noteKeys = {
+  'title', 'created', 'type', 'tags', 'people', 'project', 'event', 'followup', 'followup_repeat', //
+  'meeting', 'meeting_minutes', 'meeting_kind', 'meeting_reminder', 'meeting_link', 'reply_to', 'references',
+  'starred', 'duration', 'source', 'site', 'author', 'archived_from', 'clip_note', 'exclude_ai',
+  'category', 'reaction', 'heard', // an earlier app's
+  'tag', 'aliases', 'alias', 'cssclasses', 'cssclass',
+};
+
 class Note {
   Note({
     required this.stem,
@@ -35,6 +45,7 @@ class Note {
     this.people = const [],
     this.project,
     this.event,
+    this.others = const {},
     this.reminder,
     this.repeat,
     this.meeting,
@@ -63,6 +74,7 @@ class Note {
   List<String> people;
   String? project;
   String? event;
+  Map<String, List<String>> others; // names in every other property, some of them categories
   DateTime? reminder; // `followup:`
   Repeat? repeat; // of the reminder: `followup_repeat:`
   Meeting? meeting;
@@ -131,7 +143,7 @@ class Note {
     final words = query.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
     if (words.isEmpty) return true;
     final hay = [
-      title, body, transcript, source ?? '', author ?? '', project ?? '', event ?? '', ...people, //
+      title, body, transcript, source ?? '', author ?? '', project ?? '', for (final t in threadsOf(this)) t.name, //
       for (final t in tags) '#$t',
       for (final t in tasks) t.text,
     ].join('\n').toLowerCase();
@@ -225,6 +237,12 @@ Note? parseNote(String text, {required String dir, required String stem, require
     people: linkNames(v['people']),
     project: linkNames(v['project']).firstOrNull,
     event: linkNames(v['event']).firstOrNull,
+    others: {
+      for (final MapEntry(:key, :value) in v.entries)
+        if (value is String || value is List)
+          if ('$key'.toLowerCase() case final k when !noteKeys.contains(k))
+            if (linkNames(value) case final names when names.isNotEmpty) k: names,
+    },
     reminder: DateTime.tryParse(_str(v['followup'])),
     repeat: Repeat.parse(_opt(v['followup_repeat'])),
     meeting: _meeting(v),
@@ -271,6 +289,10 @@ String renderNote(Note n) {
   put('project', was.project, n.project, () => link('project', n.project));
   put('event', was.event, n.event, () => link('event', n.event));
   put('people', was.people, n.people, () => many('people', n.people.map(wikilink)));
+  for (final k in {...was.others.keys, ...n.others.keys}) {
+    final key = fm.spelt(k);
+    put(key, was.others[k], n.others[k], () => many(key, (n.others[k] ?? const []).map(wikilink)));
+  }
   put('followup', was.reminder?.toString(), n.reminder?.toString(),
       () => n.reminder == null ? null : ['followup: ${isoSecond(n.reminder!)}']);
   put('followup_repeat', was.repeat?.rule, n.repeat?.rule, () => one('followup_repeat', n.repeat?.rule));

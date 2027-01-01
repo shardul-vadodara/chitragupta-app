@@ -46,24 +46,50 @@ ThemeData appTheme(Brightness b) {
   );
 }
 
-IconData threadIcon(ThreadKind k) => switch (k) {
-      ThreadKind.project => Icons.folder_outlined,
-      ThreadKind.person => Icons.person_outline,
-      ThreadKind.event => Icons.event_outlined,
-    };
+/// Icons a category can have, by the name kept in `thread_kinds.json`.
+const categoryIcons = <String, IconData>{
+  'label': Icons.label_outline,
+  'place': Icons.place_outlined,
+  'book': Icons.menu_book_outlined,
+  'idea': Icons.lightbulb_outline,
+  'group': Icons.groups_outlined,
+  'work': Icons.work_outline,
+  'home': Icons.home_outlined,
+  'school': Icons.school_outlined,
+  'temple': Icons.temple_hindu_outlined,
+  'health': Icons.favorite_border,
+  'money': Icons.currency_rupee,
+  'food': Icons.restaurant,
+  'music': Icons.music_note_outlined,
+  'film': Icons.movie_outlined,
+  'travel': Icons.flight_outlined,
+  'nature': Icons.park_outlined,
+  'tool': Icons.build_outlined,
+  'star': Icons.star_border,
+};
 
-String threadWord(ThreadKind k) => switch (k) {
-      ThreadKind.project => 'Project',
-      ThreadKind.person => 'Person',
-      ThreadKind.event => 'Event',
-    };
+IconData threadIcon(ThreadKind k) {
+  if (k == ThreadKind.project) return Icons.folder_outlined;
+  if (k == ThreadKind.person) return Icons.person_outline;
+  if (k == ThreadKind.event) return Icons.event_outlined;
+  return categoryIcons[categoryOf(k)?.icon] ?? Icons.label_outline;
+}
+
+String threadWord(ThreadKind k) => categoryOf(k)?.label ?? '${k.name.characters.first.toUpperCase()}${k.name.characters.skip(1)}';
+
+/// "project, person or event", and the user's own.
+String threadWords() {
+  final w = [for (final k in ThreadKind.values) k.own ? threadWord(k) : k.name];
+  return '${w.take(w.length - 1).join(', ')} or ${w.last}';
+}
 
 /// Background and foreground of a thread's badge.
-(Color, Color) threadColors(ThreadKind k, ColorScheme c) => switch (k) {
-      ThreadKind.project => (c.primaryContainer, c.onPrimaryContainer),
-      ThreadKind.person => (c.tertiaryContainer, c.onTertiaryContainer),
-      ThreadKind.event => (c.secondaryContainer, c.onSecondaryContainer),
-    };
+(Color, Color) threadColors(ThreadKind k, ColorScheme c) {
+  if (k == ThreadKind.project) return (c.primaryContainer, c.onPrimaryContainer);
+  if (k == ThreadKind.person) return (c.tertiaryContainer, c.onTertiaryContainer);
+  if (k == ThreadKind.event) return (c.secondaryContainer, c.onSecondaryContainer);
+  return (c.surfaceContainerHigh, c.onSurface);
+}
 
 /// Fill and mark for one day of a habit. Never colour alone: each state also
 /// has its own mark.

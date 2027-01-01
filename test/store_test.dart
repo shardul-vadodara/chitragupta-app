@@ -253,6 +253,82 @@ void main() {
     h.end();
   });
 
+  test('own categories: several a note, renamed, taken away and brought back', () async {
+    const old = '[{"id": "a", "name": "Satsang", "color": 1}]';
+    final h = await Harness.start(seed: (d) {
+      File('${d.path}/Chitragupta/categories.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(old);
+      File('${d.path}/Chitragupta/thread_kinds.json').writeAsStringSync('[7, {"key": "book", "name": "Book", "colour": "red"}]');
+      File('${d.path}/Chitragupta/old.md').writeAsStringSync('---\ntype: text\nPlace: Ujjain # by hand\nmood: 4\n---\n\n## Note\nOld\n');
+    });
+    final s = h.store, key = categoryKey('Place'), place = ThreadKind(key), book = const ThreadKind('book');
+    await s.saveCategory(OwnKind(key, 'Place', 'place'));
+    expect([for (final t in s.threads) t.id], [ThreadId(place, 'Ujjain')], reason: 'what was written by hand counts');
+
+    final n = await s.addText('Trip', to: [ThreadId(place, 'Somnath'), ThreadId(place, 'Dwarka'), ThreadId(book, 'Gita'), web]);
+    expect(File(n.path).readAsStringSync(), contains('book:\n  - "[[Gita]]"\nplace:\n  - "[[Somnath]]"\n  - "[[Dwarka]]"\n'));
+    expect([for (final t in threadsOf(n)) t.name], ['Web', 'Gita', 'Somnath', 'Dwarka']);
+    final only = await s.addText('Only a place', to: [ThreadId(place, 'Somnath')]);
+    expect(only.isInbox, isFalse);
+    expect(s.find(NoteFilter(threads: {ThreadId(place, 'somnath')})), hasLength(2));
+    expect(s.find(const NoteFilter(words: 'dwarka')).single.stem, n.stem);
+
+    // Adding to a note written by hand keeps its spelling and everything else.
+    final hand = s.notes.firstWhere((n) => n.stem == 'old');
+    await s.updateAll([hand], (n) => fileNote(n, [...threadsOf(n), ThreadId(place, 'Omkareshwar')]));
+    expect(File(hand.path).readAsStringSync(), '---\ntype: text\nPlace:\n  - "[[Ujjain]]"\n  - "[[Omkareshwar]]"\nmood: 4\n---\n\n## Note\nOld\n');
+
+    await s.startThread(ThreadId(place, 'Kashi'));
+    await s.saveCategory(OwnKind(key, 'Tirtha', 'temple'));
+    expect(categoryKey('Place'), 'place_2', reason: 'the first still uses the property');
+    await s.refresh();
+    expect(categories.map((c) => '${c.key} ${c.label} ${c.icon}'), ['book Book ', 'place Tirtha temple']);
+    expect(s.threads.map((t) => t.id.name), contains('Kashi'));
+
+    final view = NoteFilter.parse(NoteFilter(threads: {ThreadId(place, 'Somnath')}).toJson()), before = File(n.path).readAsStringSync();
+    await s.removeCategory(categories.last);
+    expect(s.threads.map((t) => t.id.name), unorderedEquals(['Gita', 'Web']));
+    expect(s.find(view), isEmpty, reason: 'not everything');
+    await s.updateAll([n], (n) => fileNote(n, [ravi]));
+    expect(File(n.path).readAsStringSync(), contains('"[[Somnath]]"'), reason: 'filing leaves what it does not know');
+    expect(before, contains('"[[Somnath]]"'));
+    await s.saveCategory(OwnKind(categoryKey('Place'), 'Place'));
+    expect(s.threads.map((t) => t.id.name), containsAll(['Somnath', 'Dwarka', 'Kashi', 'Ujjain']));
+
+    expect((jsonDecode(File('${h.dir.path}/Chitragupta/thread_kinds.json').readAsStringSync()) as List).take(2), [
+      7,
+      {'key': 'book', 'name': 'Book', 'colour': 'red'}
+    ]);
+    expect(File('${h.dir.path}/Chitragupta/categories.json').readAsStringSync(), old);
+    h.end();
+    categories = const [];
+  });
+
+  test('names a category can have', () {
+    expect([for (final n in ['Holy Place', 'ગ્રંથ', 'Author', 'Category', '"Q&A: x', '- - -', '2027', '#1 goal']) categoryKey(n)],
+        ['holy_place', 'ગ્રંથ', 'author_category', 'category_category', 'qa_x', '', '', '1_goal']);
+    expect(takenCategories(), containsAll(['people', 'persons', 'projects', 'event']));
+  });
+
+  test('a category file that cannot be read is left alone', () async {
+    final h = await Harness.start(seed: (d) => File('${d.path}/Chitragupta/thread_kinds.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('[{"key": '));
+    await expectLater(h.store.saveCategory(const OwnKind('place', 'Place')), throwsA(isA<FileSystemException>()));
+    expect(File('${h.dir.path}/Chitragupta/thread_kinds.json').readAsStringSync(), '[{"key": ');
+    h.end();
+  });
+
+  test('a template can name a category', () async {
+    final h = await Harness.start();
+    await h.store.saveCategory(const OwnKind('place', 'Place'));
+    final n = await h.store.addText('x', to: [ThreadId(const ThreadKind('place'), 'Somnath')]);
+    expect(Template('T', '', Template.of(n)).threads, [ThreadId(const ThreadKind('place'), 'Somnath')]);
+    h.end();
+    categories = const [];
+  });
+
   test('a views file that cannot be read is left alone', () async {
     final h = await Harness.start(seed: (d) => File('${d.path}/Chitragupta/views.json')
       ..createSync(recursive: true)

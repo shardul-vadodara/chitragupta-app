@@ -401,6 +401,36 @@ class Vault {
     return keys;
   }
 
+  static List<OwnKind> _categories(Object? data) {
+    final out = <OwnKind>[];
+    for (final e in data is List ? data : const []) {
+      if (e is! Map) continue;
+      final key = '${e['key'] ?? ''}'.trim().toLowerCase(), label = '${e['name'] ?? ''}'.trim();
+      if (key.isEmpty || label.isEmpty || noteKeys.contains(key) || ThreadKind.fixed.any((k) => k.name == key) || out.any((c) => c.key == key)) continue;
+      out.add(OwnKind(key, label, '${e['icon'] ?? ''}'));
+    }
+    return out;
+  }
+
+  Future<List<OwnKind>> loadCategories() async => _categories(await _json('thread_kinds.json'));
+
+  /// Adds or changes [c] in `thread_kinds.json`, or takes it off the list.
+  /// Entries and keys this app does not know are kept; notes are not touched.
+  Future<List<OwnKind>> saveCategory(OwnKind c, {bool remove = false}) async {
+    final f = File(p.join(home, 'thread_kinds.json')), data = await _json('thread_kinds.json');
+    if (data is! List && await f.exists()) throw FileSystemException('thread_kinds.json cannot be read, so it was left alone', f.path);
+    final list = [...?(data as List?)];
+    final i = list.indexWhere((e) => e is Map && '${e['key']}'.trim().toLowerCase() == c.key);
+    if (remove) {
+      if (i >= 0) list.removeAt(i);
+    } else {
+      final made = {if (i >= 0) ...list[i] as Map, 'key': c.key, 'name': c.label, 'icon': c.icon};
+      i < 0 ? list.add(made) : list[i] = made;
+    }
+    await _saveJson('thread_kinds.json', list);
+    return _categories(list);
+  }
+
   static List<SavedView> _views(Object? data) => [
         if (data is List)
           for (final e in data)

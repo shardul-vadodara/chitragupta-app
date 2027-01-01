@@ -39,11 +39,13 @@ class Template {
 
   /// Where its notes belong when they are not begun inside a thread.
   List<ThreadId> get threads {
-    final v = Frontmatter.parse(text).values;
+    final v = Frontmatter.parse(text).values, own = {for (final e in v.entries) '${e.key}'.toLowerCase(): e.value};
     return [
       for (final (k, key) in const [(ThreadKind.project, 'project'), (ThreadKind.event, 'event')])
         if (linkNames(v[key]).firstOrNull case final name? when name.toLowerCase() != inboxName.toLowerCase()) ThreadId(k, name),
       for (final name in linkNames(v['people'])) ThreadId(ThreadKind.person, name),
+      for (final c in categories)
+        for (final name in linkNames(own[c.key])) ThreadId(c.kind, name),
     ];
   }
 
@@ -89,6 +91,8 @@ class Template {
         if (n.project != null && !n.isInbox) 'project: ${jsonEncode(wikilink(n.project!))}',
         if (n.event != null) 'event: ${jsonEncode(wikilink(n.event!))}',
         if (n.people.isNotEmpty) ...['people:', for (final x in n.people) '  - ${jsonEncode(wikilink(x))}'],
+        for (final c in categories)
+          if (n.others[c.key] case final names?) ...['${c.key}:', for (final x in names) '  - ${jsonEncode(wikilink(x))}'],
         '---',
         if (n.bodyParts.text.isNotEmpty) ...['', n.bodyParts.text],
         if (n.tasks.isNotEmpty) ...['', for (final t in n.tasks) '- [ ] ${t.text}'],
