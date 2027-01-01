@@ -402,7 +402,7 @@ void main() {
     await t.enterText(find.widgetWithText(TextField, 'Caption'), 'New caption');
     await shot(t, 'note');
     await t.pageBack();
-    await settle(t);
+    await until(t, () => h.store.notes.single.bodyParts.text == 'New caption');
     final n = h.store.notes.single;
     expect((n.type, n.bodyParts.text, n.bodyParts.images.length), (NoteType.photo, 'New caption', 1));
   });
