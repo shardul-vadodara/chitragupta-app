@@ -6,6 +6,7 @@ import 'package:chitragupta/services/clipper.dart';
 import 'package:chitragupta/services/reminders.dart';
 import 'package:chitragupta/services/sarvam.dart';
 import 'package:chitragupta/services/settings.dart';
+import 'package:chitragupta/services/speech.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -32,7 +33,7 @@ class Harness {
   final Store store;
   final FakeNotifier notifier;
 
-  static Future<Harness> start({String key = '', Future<http.Response> Function(http.Request)? web, void Function(Directory)? seed}) async {
+  static Future<Harness> start({String key = '', Future<http.Response> Function(http.Request)? web, void Function(Directory)? seed, Speech Function(Directory)? speech}) async {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({'sarvam_key': key});
     final dir = Directory.systemTemp.createTempSync('vault');
@@ -43,9 +44,25 @@ class Harness {
         settings: await Settings.load(),
         notifier: n,
         clipper: Clipper(client: client, tempDir: '${dir.path}/.cache'),
-        sarvam: (s) => Sarvam(apiKey: s.sarvamKey, client: client, poll: Duration.zero));
+        sarvam: (s) => Sarvam(apiKey: s.sarvamKey, client: client, poll: Duration.zero),
+        speech: speech?.call(dir));
     await store.open(dir.path);
     return Harness._(dir, store, n);
+  }
+
+  /// A device that can write down Gujarati.
+  static Speech Function(Directory) hears({bool ready = true}) => (d) {
+        final s = Speech(dir: '${d.path}/.speech', available: true, run: _hear);
+        if (ready) {
+          for (final f in [Speech.vad, Speech.languages['gu']!.file]) {
+            s.place(f).createSync(recursive: true);
+          }
+        }
+        return s;
+      };
+  static String _hear(String library, List<String> paths, String language, int threads) {
+    if (File(paths.last).lengthSync() == 1) throw TranscribeException('This kind of recording cannot be read on this device');
+    return 'સાંભળ્યું ($language)';
   }
 
   File file(String name, [List<int> bytes = const [1, 2, 3]]) => File('${dir.path}/.in/$name')

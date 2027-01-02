@@ -7,7 +7,7 @@ Speak it, write it, share it. A second brain for Android and Windows that keeps 
 - **Links**: YouTube links get their title, channel and picture. Articles are clipped as Markdown with their pictures. On Android, a page that needs a sign-in can be opened in the app and saved whole, or only the part you select.
 - **Quick capture** (Android): a home-screen widget and a Quick Settings tile record without opening the app, even with the screen locked. Add the widget from Settings.
 - **Quick capture** (Windows): Ctrl+Alt+N opens a small window over any program to type, paste or speak. Once closed, the app stays near the clock so that this works. Turn it off in Settings.
-- **Transcripts**: recordings are transcribed by [Sarvam](https://www.sarvam.ai) with your own API key. It can also suggest the tasks you spoke of, which you add or dismiss one by one.
+- **Transcripts**: recordings are turned into text on the device itself, free and offline, with [TinyASR](https://github.com/dkaraush/tinyasr) (Gujarati, Hindi, English and eleven more; each language is downloaded once). Or by [Sarvam](https://www.sarvam.ai) with your own API key, which can also suggest the tasks you spoke of, which you add or dismiss one by one.
 - **File**: give notes a project, people, an event, tags or a reminder, one at a time or many together.
 - **Converse**: each project, person and event is a thread. Add categories of your own, such as Place or Book. Swipe a note to reply to it, or choose several and reply to them all.
 - **Mention**: type `@` to link a person, project, event or note. Each shows where it is mentioned. Links typed in Obsidian count too.
@@ -33,7 +33,7 @@ On first run, choose your vault. Notes are kept in its `Chitragupta` folder; one
 
 ## What leaves your device
 
-- Recordings go to Sarvam only if you add a key. You can switch off automatic transcription, or mark a note *Never send to Sarvam*.
+- Recordings stay on the device unless you choose Sarvam and add a key. Language files for transcribing on the device come from GitHub. You can switch off automatic transcription, or mark a note *Never send to Sarvam*.
 - Suggesting tasks sends the transcript, and what you wrote with it, to Sarvam. This happens after each transcription unless you turn off *Suggest tasks*, or when you choose *Find tasks* on a note.
 - Once a day the app asks GitHub for its latest version. Turn off *Check for updates* to stop this.
 - Saving a link fetches that page and its pictures.
@@ -52,7 +52,9 @@ Flutter 3.50.4.
 ```bash
 flutter pub get
 flutter test
+native/android.sh                    # transcription on the device; needs Rust and the NDK
 flutter build apk --release
+(cd native/speech && cargo build --release)   # the same, for Windows
 flutter build windows --release
 ```
 

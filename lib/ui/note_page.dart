@@ -24,6 +24,7 @@ import 'mentions.dart';
 import 'note_card.dart';
 import 'paste.dart';
 import 'scope.dart';
+import 'speech_settings.dart';
 import 'sticky_board.dart';
 import 'sticky_sheet.dart';
 import 'theme.dart';
@@ -370,6 +371,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
               if (n.meeting == null) const PopupMenuItem(value: 'meeting', child: Text('Plan a meeting or call')),
               if (n.sticky == null) const PopupMenuItem(value: 'sticky', child: Text('Make sticky')),
               if (!n.excludeFromAi && n.type != NoteType.clip) const PopupMenuItem(value: 'tasks', child: Text('Find tasks')),
+              if (n.mediaPath != null && (n.type == NoteType.voice || n.type == NoteType.video)) PopupMenuItem(value: 'speech', child: Text(n.transcript.isEmpty ? 'Transcribe with…' : 'Transcribe again')),
               CheckedPopupMenuItem(value: 'private', checked: n.excludeFromAi, child: const Text('Never send to Sarvam')),
               PopupMenuItem(value: 'archive', child: Text(n.archived ? 'Restore from archive' : 'Archive')),
               const PopupMenuItem(value: 'delete', child: Text('Delete')),
@@ -394,6 +396,8 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
                   await attempt(context, 'Sharing', () => shareNotes(store, [now]));
                 case 'meeting':
                   await planMeeting(context, note: now);
+                case 'speech':
+                  await transcribeWith(context, now);
                 case 'sticky':
                   await editSticky(context, note: now);
                 case 'tasks':

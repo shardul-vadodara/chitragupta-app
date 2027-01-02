@@ -21,6 +21,7 @@ import '../services/native.dart';
 import '../services/reminders.dart';
 import '../services/sarvam.dart';
 import '../services/settings.dart';
+import '../services/speech.dart';
 import '../services/updater.dart';
 import 'vault.dart';
 
@@ -29,13 +30,14 @@ String bundleTitle(DateTime day) => 'Day plan · ${day.day} ${months[day.month -
 /// What the app knows, and everything it can do to the vault. The screens
 /// read from here and call it; none of them touch files.
 class Store extends ChangeNotifier {
-  Store({required this.settings, required this.notifier, required this.clipper, this.updater, Sarvam Function(Settings)? sarvam})
+  Store({required this.settings, required this.notifier, required this.clipper, this.updater, this.speech, Sarvam Function(Settings)? sarvam})
       : _sarvam = sarvam ?? ((s) => Sarvam(apiKey: s.sarvamKey, language: s.language));
 
   final Settings settings;
   final Notifier notifier;
   final Clipper clipper;
   final Updater? updater; // none in tests, nor when run without a screen
+  final Speech? speech;
   final Sarvam Function(Settings) _sarvam;
 
   Vault? vault;
@@ -284,7 +286,7 @@ class Store extends ChangeNotifier {
       n.duration = length;
       n.body = caption.trim();
     });
-    if (settings.autoTranscribe && settings.sarvamKey.isNotEmpty) unawaited(transcribe(n));
+    if (settings.autoTranscribe && canTranscribe) unawaited(transcribe(n));
     return n;
   }
 
@@ -332,7 +334,7 @@ class Store extends ChangeNotifier {
       _changed();
       return x;
     });
-    if (settings.autoTranscribe && settings.sarvamKey.isNotEmpty) unawaited(transcribe(done));
+    if (settings.autoTranscribe && canTranscribe) unawaited(transcribe(done));
     return done;
   }
 
@@ -683,19 +685,34 @@ class Store extends ChangeNotifier {
     return body;
   }
 
-  Future<void> transcribe(Note n) async {
-    if (n.mediaPath == null || n.excludeFromAi || work[n.stem]?.failed == false) return;
+  /// Recordings stay on this device. Some old phones cannot do it.
+  bool get onDevice => settings.onDevice && (speech?.available ?? false);
+
+  /// Set up, one way or the other.
+  bool get canTranscribe => onDevice ? speech!.has(settings.speechLanguage) : settings.sarvamKey.isNotEmpty;
+
+  /// Writes down what [n] says: as chosen in Settings, or [by] `sarvam` or a
+  /// language on this device. What was written before is kept in `.trash`.
+  Future<void> transcribe(Note n, {String? by}) async {
+    final language = by == null ? (onDevice ? settings.speechLanguage ?? '' : null) : (by == 'sarvam' ? null : by);
+    if (n.mediaPath == null || (n.excludeFromAi && language == null) || work[n.stem]?.failed == false) return;
     settings.waiting = settings.waiting..add(n.stem);
     _work(n, 'Transcribing…');
     try {
-      final text = await _sarvam(settings).transcribe(File(n.mediaPath!), length: n.duration);
+      final text = language == null
+          ? await _sarvam(settings).transcribe(File(n.mediaPath!), length: n.duration)
+          : await speech!.transcribe(n.mediaPath!, language, heard: (x) {
+              if (x > 0 && work[n.stem]?.failed == false) _work(n, 'Transcribing… ${(x * 100).round()}%');
+            });
       if (text.isEmpty) {
         _work(n, 'No speech was heard', failed: true);
       } else {
         // By now it may have been filed, archived or edited.
-        final said = await update(byStem(n.stem) ?? n, (x) => x.transcript = text);
+        final now = byStem(n.stem) ?? n;
+        if (now.transcript.isNotEmpty) await vault!.keepCopy(now);
+        final said = await update(now, (x) => x.transcript = text);
         _work(n, null);
-        if (settings.suggestTasks) {
+        if (settings.suggestTasks && settings.sarvamKey.isNotEmpty) {
           try {
             await suggest(said);
           } catch (e) {
@@ -749,14 +766,15 @@ class Store extends ChangeNotifier {
 
   /// Tries again what was left waiting by a lost connection or a closed app.
   Future<void> resumeWaiting() async {
-    if (!settings.autoTranscribe || settings.sarvamKey.isEmpty) return;
+    if (!settings.autoTranscribe || !canTranscribe) return;
     for (final stem in settings.waiting) {
       final n = byStem(stem);
       if (n == null || n.transcript.isNotEmpty) {
         settings.waiting = settings.waiting..remove(stem);
       } else if (work[stem] == null) {
         await transcribe(n);
-        if (work[stem]?.failed ?? false) return; // likely the same reason for the rest
+        // Without a connection the rest would fail too. Here, each has its own reason.
+        if ((work[stem]?.failed ?? false) && !onDevice) return;
       }
     }
   }

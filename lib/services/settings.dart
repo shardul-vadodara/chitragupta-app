@@ -60,6 +60,14 @@ class Settings {
   bool get quickKey => _prefs.getBool('quick_key') ?? true;
   set quickKey(bool v) => _prefs.setBool('quick_key', v);
 
+  /// Recordings are written down here, not sent to Sarvam.
+  bool get onDevice => _prefs.getBool('on_device') ?? sarvamKey.isEmpty;
+  set onDevice(bool v) => _prefs.setBool('on_device', v);
+
+  /// What is spoken, for that.
+  String? get speechLanguage => _prefs.getString('speech_language');
+  set speechLanguage(String? v) => v == null ? _prefs.remove('speech_language') : _prefs.setString('speech_language', v);
+
   String get language => _prefs.getString('language') ?? 'unknown';
   set language(String v) => _prefs.setString('language', v);
   ThemeMode get themeMode => ThemeMode.values.asNameMap()[_prefs.getString('theme')] ?? ThemeMode.system;

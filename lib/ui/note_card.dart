@@ -13,6 +13,7 @@ import 'media.dart';
 import 'mentions.dart';
 import 'note_page.dart';
 import 'scope.dart';
+import 'speech_settings.dart';
 import 'theme.dart';
 
 /// One note in a stream.
@@ -331,14 +332,12 @@ class VoiceBar extends StatelessWidget {
                 style: TextButton.styleFrom(minimumSize: const Size(44, 40), padding: EdgeInsets.zero),
                 onPressed: player.cycleSpeed,
                 child: Text('${player.speed == player.speed.roundToDouble() ? player.speed.toInt() : player.speed}×'))
-          else if (note != null && note!.transcript.isEmpty && !note!.excludeFromAi && context.readStore.work[note!.stem] == null)
+          else if (note != null && note!.transcript.isEmpty && (!note!.excludeFromAi || context.readStore.onDevice) && context.readStore.work[note!.stem] == null)
             IconButton(
                 tooltip: 'Transcribe',
                 color: c.primary,
                 icon: const Icon(Icons.subtitles_outlined),
-                onPressed: () => context.readStore.settings.sarvamKey.isEmpty
-                    ? context.say('Add your Sarvam API key in Settings to transcribe')
-                    : context.readStore.transcribe(note!))
+                onPressed: () => context.readStore.canTranscribe ? context.readStore.transcribe(note!) : setUpSpeech(context))
           else
             const SizedBox(width: 8),
         ]);

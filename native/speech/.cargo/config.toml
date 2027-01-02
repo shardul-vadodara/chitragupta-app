@@ -1,0 +1,10 @@
+# The fast kernels on older phones, and Android 15's 16 KB pages.
+[target.armv7-linux-androideabi]
+rustflags = ["-C", "target-feature=+neon", "-C", "link-arg=-Wl,-z,max-page-size=16384"]
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+# No Visual C++ files to install.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:chitragupta/core/meeting.dart';
 import 'package:chitragupta/core/repeat.dart';
 import 'package:chitragupta/core/sticky.dart';
+import 'package:chitragupta/services/speech.dart';
 import 'package:chitragupta/core/dates.dart';
 import 'package:chitragupta/core/habit.dart';
 import 'package:chitragupta/core/note.dart';
@@ -39,13 +40,13 @@ Future<void> until(WidgetTester t, bool Function() done) async {
 
 late Harness h;
 
-Future<void> open(WidgetTester t, {Size size = const Size(400, 860), Future<void> Function()? seed}) async {
+Future<void> open(WidgetTester t, {Size size = const Size(400, 860), Future<void> Function()? seed, Speech Function(Directory)? speech}) async {
   t.view
     ..physicalSize = size * 2
     ..devicePixelRatio = 2;
   addTearDown(t.view.reset);
   await t.runAsync(() async {
-    h = await Harness.start();
+    h = await Harness.start(speech: speech);
     await seed?.call();
   });
   addTearDown(() => h.dir.deleteSync(recursive: true));
@@ -613,6 +614,57 @@ void main() {
     await shot(t, 'from_template');
     expect(h.store.notes, hasLength(2));
     expect(h.store.notes.every((n) => n.bodyParts.text == 'Attended by\n\nDecided'), isTrue);
+  });
+
+  testWidgets('on this device: set up from a recording, and heard again', (t) async {
+    await open(t, speech: Harness.hears(ready: false), seed: () async {
+      await h.store.addVoice(h.file('a.m4a').path, length: const Duration(seconds: 42));
+    });
+    await t.tap(find.text('Inbox').last);
+    await settle(t);
+    await t.tap(find.byTooltip('Transcribe'));
+    await settle(t);
+    expect(find.text('Turn recordings into text'), findsOneWidget);
+    await t.tap(find.byType(DropdownButtonFormField<String>));
+    await settle(t);
+    await t.tap(find.text('ગુજરાતી · Gujarati').last);
+    await settle(t);
+    expect(find.text('Download Gujarati · 40 MB'), findsOneWidget);
+    await shot(t, 'speech_setup');
+    for (final f in [Speech.vad, Speech.languages['gu']!.file]) {
+      h.store.speech!.place(f).createSync(recursive: true);
+    }
+    await t.tapAt(const Offset(200, 20));
+    await settle(t);
+    await t.tap(find.byTooltip('Transcribe'));
+    await until(t, () => h.store.notes.single.transcript == 'સાંભળ્યું (gu)');
+    await settle(t);
+    await t.tap(find.byTooltip('Settings'));
+    await settle(t);
+    await t.ensureVisible(find.text('Gujarati is ready'));
+    await settle(t);
+    await shot(t, 'speech_settings');
+    await t.ensureVisible(find.text('Sarvam'));
+    await settle(t);
+    await t.tap(find.text('Sarvam'));
+    await settle(t);
+    expect(h.store.settings.onDevice, isFalse);
+    await shot(t, 'speech_sarvam');
+    await t.pageBack();
+    await settle(t);
+
+    await t.tap(find.textContaining('સાંભળ્યું').first);
+    await settle(t);
+    await t.tap(find.byType(PopupMenuButton<String>).last);
+    await settle(t);
+    await t.tap(find.text('Transcribe again'));
+    await settle(t);
+    await shot(t, 'speech_again');
+    await t.tap(find.text('ਪੰਜਾਬੀ · Punjabi'));
+    await until(t, () => h.store.notes.single.transcript == 'સાંભળ્યું (pa)');
+    await settle(t);
+    await t.tap(find.text('Undo'));
+    await until(t, () => h.store.notes.single.transcript == 'સાંભળ્યું (gu)');
   });
 
   testWidgets('ready-made templates: hidden, customised and used', (t) async {

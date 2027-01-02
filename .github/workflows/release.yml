@@ -50,7 +50,10 @@ jobs:
           fi
           printf %s "$KEYSTORE" | base64 -d > android/release.jks
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=chitragupta\nkeyPassword=%s\n' "$PASSWORD" "$PASSWORD" > android/key.properties
+      - name: Transcription library
+        run: native/android.sh
       - run: flutter build apk --release --target-platform android-arm64 --build-name=${{ needs.test.outputs.version }} --build-number=${{ github.run_number }}
+      - run: unzip -l build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libspeech.so
       - run: mv build/app/outputs/flutter-apk/app-release.apk chitragupta-android.apk
       - uses: actions/upload-artifact@v7
         with: { name: android, path: chitragupta-android.apk, retention-days: 3 }
@@ -72,7 +75,22 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           build/native/Release/update_test.exe
         shell: pwsh
+      # From its own folder, where .cargo/config.toml is read.
+      - name: Transcription library
+        working-directory: native/speech
+        run: |
+          cargo test --release --locked
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit 1 }
+        shell: pwsh
+      - name: Hear a recording
+        if: github.event_name == 'workflow_dispatch'
+        run: windows/test/speech.ps1 native/speech/target/release/speech.dll
+        shell: pwsh
       - run: flutter build windows --release --build-name=${{ needs.test.outputs.version }} --build-number=${{ github.run_number }}
+      - run: if (-not (Test-Path build/windows/x64/runner/Release/speech.dll)) { exit 1 }
+        shell: pwsh
       # Only when trying a build: a slow desktop must not hold up a release.
       - name: Use the app
         if: github.event_name == 'workflow_dispatch'

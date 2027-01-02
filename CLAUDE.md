@@ -19,6 +19,7 @@ flutter build apk --release          # needs Android SDK platform 37
 
 - `lib/core`: plain Dart. The file format (`note`, `frontmatter`, `habit`, `tasks`) and the rules (`threads`, `filter`, `links`, `repeat`, `meeting`, `sticky`, `suggest`, `reminder_plan`).
 - `lib/data`: `Vault` touches files, `Store` is the one `ChangeNotifier` the screens read, through `AppScope` (`context.store`).
+- `native/speech`: a Rust library that decodes a recording and writes it down with TinyASR; `speech.dart` calls it over FFI. Without it the app still runs, offering only Sarvam. `native/android.sh` builds it for Android; for Windows, run `cargo build --release` in its folder before `flutter build`. The language files are fixed to one commit by checksum: change both together. After changing dependencies, bring `LICENSES.txt` up to date.
 - `lib/services`: Sarvam, the clipper, audio, notifications, settings, `updater` (GitHub releases), and `native.dart`, which talks to `MainActivity.kt` and `flutter_window.cpp` over `chitragupta/native`.
 - `android/.../RecordingService.kt` and its neighbours: the widget and the Quick Settings tile. Kotlin only records, into the app's own folder. Dart files the note: in the app when it is open, otherwise through `fileRecordings` in `main.dart`, run without a screen. A recording is deleted there only after the vault has it.
 - `SafeWebClient.kt`: keeps a crashing web page from closing the app. `lib/ui/clip_page.dart` is the in-app browser, Android only.

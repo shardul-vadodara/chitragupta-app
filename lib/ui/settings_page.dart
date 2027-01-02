@@ -6,11 +6,10 @@ import 'package:path/path.dart' as p;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-import '../data/store.dart';
 import '../services/native.dart';
-import '../services/sarvam.dart';
 import '../services/updater.dart';
 import 'scope.dart';
+import 'speech_settings.dart';
 import 'update_banner.dart';
 
 /// Asks for the folder, and first for the right to use it. The vault is an
@@ -86,27 +85,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  late final Store _store = context.readStore;
-  late final _key = TextEditingController(text: _store.settings.sarvamKey);
-  bool _show = false;
-
-  @override
-  void dispose() {
-    _key.dispose();
-    super.dispose();
-  }
-
-  Future<void> _saveKey() async {
-    final ok = await attempt(context, 'Saving the key', () async {
-      await _store.settings.setSarvamKey(_key.text);
-      return true;
-    });
-    if (ok != true || !mounted) return;
-    FocusScope.of(context).unfocus();
-    context.say(_key.text.trim().isEmpty ? 'Key removed' : 'Key saved');
-    _store.resumeWaiting();
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = context.store.settings;
@@ -158,37 +136,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   }),
             ],
             heading('Transcription'),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: TextField(
-                controller: _key,
-                obscureText: !_show,
-                autocorrect: false,
-                enableSuggestions: false,
-                onSubmitted: (_) => _saveKey(),
-                decoration: InputDecoration(
-                  labelText: 'Sarvam API key',
-                  helperText: 'From dashboard.sarvam.ai. Kept encrypted on this device. Recordings you transcribe are sent to Sarvam.',
-                  helperMaxLines: 3,
-                  border: const OutlineInputBorder(),
-                  suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(tooltip: _show ? 'Hide key' : 'Show key', icon: Icon(_show ? Icons.visibility_off_outlined : Icons.visibility_outlined), onPressed: () => setState(() => _show = !_show)),
-                    IconButton(tooltip: 'Save key', icon: const Icon(Icons.check), onPressed: _saveKey),
-                  ]),
-                ),
-              ),
-            ),
-            SwitchListTile(title: const Text('Transcribe new recordings'), subtitle: const Text('Otherwise tap the captions button on a note'), value: s.autoTranscribe, onChanged: (v) => setState(() => s.autoTranscribe = v)),
-            SwitchListTile(title: const Text('Suggest tasks'), subtitle: const Text('Sends each new transcript to Sarvam to look for tasks. You choose which to add'), value: s.suggestTasks, onChanged: (v) => setState(() => s.suggestTasks = v)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: DropdownButtonFormField<String>(
-                  initialValue: Sarvam.languages.containsKey(s.language) ? s.language : 'unknown',
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Spoken language', border: OutlineInputBorder()),
-                  items: [for (final e in Sarvam.languages.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
-                  onChanged: (v) => s.language = v ?? 'unknown'),
-            ),
+            const SpeechSettings(),
             heading('Appearance'),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),

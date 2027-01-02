@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +14,7 @@ import 'services/clipper.dart';
 import 'services/native.dart';
 import 'services/reminders.dart';
 import 'services/settings.dart';
+import 'services/speech.dart';
 import 'services/updater.dart';
 import 'ui/composer.dart';
 import 'ui/file_sheet.dart';
@@ -33,10 +35,13 @@ import 'ui/today_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(const ['TinyASR and the speech library'], await rootBundle.loadString('native/speech/LICENSES.txt'));
+  });
   final settings = await Settings.load();
   final notifier = PlatformNotifier();
   final temp = (await getTemporaryDirectory()).path;
-  final store = Store(settings: settings, notifier: notifier, clipper: Clipper(tempDir: temp), updater: Updater(settings: settings, tempDir: temp));
+  final store = Store(settings: settings, notifier: notifier, clipper: Clipper(tempDir: temp), updater: Updater(settings: settings, tempDir: temp), speech: await Speech.start());
   if (settings.vault case final root?) unawaited(store.open(root));
   runApp(ChitraguptaApp(store: store, player: PlayerModel(), recorder: RecorderModel(notifier)));
 }
@@ -49,7 +54,7 @@ Future<void> fileRecordings() async {
   try {
     final settings = await Settings.load();
     if (settings.vault case final root?) {
-      final store = Store(settings: settings, notifier: SilentNotifier(), clipper: Clipper(tempDir: (await getTemporaryDirectory()).path))..vault = Vault(root);
+      final store = Store(settings: settings, notifier: SilentNotifier(), clipper: Clipper(tempDir: (await getTemporaryDirectory()).path), speech: await Speech.start())..vault = Vault(root);
       // Another may be recorded while the last is being transcribed.
       while ((await store.takeRecordings()).isNotEmpty) {
         await store.settled();

@@ -47,6 +47,9 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
+# Built from native/speech
+/android/app/src/main/jniLibs/
+
 # Signing keys never belong here
 key.properties
 *.jks

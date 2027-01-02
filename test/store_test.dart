@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:http/testing.dart';
 import 'package:crypto/crypto.dart';
+import 'package:chitragupta/services/sarvam.dart';
+import 'package:chitragupta/services/speech.dart';
 import 'package:chitragupta/services/updater.dart';
 import 'package:chitragupta/core/repeat.dart';
 import 'package:chitragupta/core/meeting.dart';
@@ -533,6 +535,79 @@ void main() {
       expect(h.store.settings.waiting, isEmpty);
       h.end();
     });
+
+    test('on this device: nothing is sent, private notes too, and another way when asked', () async {
+      final h = await Harness.start(web: (r) => fail('sent to ${r.url}'), speech: Harness.hears());
+      final s = h.store;
+      final early = await s.addVoice(h.file('a.m4a').path);
+      expect((s.onDevice, s.canTranscribe, s.byStem(early.stem)!.transcript), (true, false, ''), reason: 'no language chosen yet');
+      s.settings.speechLanguage = 'gu';
+      final a = await s.addVoice(h.file('b.m4a').path);
+      await settle(h, a.stem);
+      expect(s.byStem(a.stem)!.transcript, 'સાંભળ્યું (gu)');
+      final private = await s.update(s.byStem(early.stem)!, (x) => x.excludeFromAi = true);
+      await s.transcribe(private);
+      expect(s.byStem(early.stem)!.transcript, 'સાંભળ્યું (gu)');
+      await s.transcribe(s.byStem(early.stem)!, by: 'sarvam'); // refused: it is private
+      expect(s.work, isEmpty);
+
+      await s.update(s.byStem(a.stem)!, (x) => x.transcript = 'Put right by hand');
+      await s.transcribe(s.byStem(a.stem)!, by: 'pa');
+      expect(s.byStem(a.stem)!.transcript, 'સાંભળ્યું (pa)');
+      expect(Directory('${h.dir.path}/.trash').listSync().whereType<File>().single.readAsStringSync(), contains('Put right by hand'));
+      await s.transcribe(s.byStem(a.stem)!, by: 'hi');
+      expect(s.work[a.stem]!.text, contains('Download हिन्दी'));
+      expect(s.byStem(a.stem)!.transcript, 'સાંભળ્યું (pa)');
+      h.end();
+    });
+
+    test('on this device: one that cannot be read does not hold up the rest', () async {
+      final h = await Harness.start(speech: Harness.hears());
+      final s = h.store..settings.speechLanguage = 'gu';
+      s.settings.autoTranscribe = false;
+      final bad = await s.addVoice(h.file('bad.m4a', [0]).path), good = await s.addVoice(h.file('good.m4a').path);
+      s.settings.autoTranscribe = true;
+      s.settings.waiting = {bad.stem, good.stem};
+      await s.resumeWaiting();
+      expect((s.work[bad.stem]!.failed, s.byStem(good.stem)!.transcript), (true, 'સાંભળ્યું (gu)'));
+      h.end();
+    });
+
+    test('a key already there keeps Sarvam until the choice is changed', () async {
+      final h = await Harness.start(key: 'k', web: sarvam, speech: Harness.hears());
+      expect((h.store.onDevice, h.store.canTranscribe), (false, true));
+      h.store.settings.onDevice = true;
+      expect((h.store.onDevice, h.store.canTranscribe), (true, false));
+      h.end();
+    });
+
+    test('a language: what arrives damaged is not kept', () async {
+      final d = Directory.systemTemp.createTempSync('speech');
+      final s = Speech(dir: d.path, available: true, client: MockClient((_) async => http.Response('not it', 200)));
+      await expectLater(s.fetch('gu'), throwsA(isA<HttpException>()));
+      expect([s.fetching, ...s.ready, ...d.listSync()], [null]);
+      expect({for (final l in Speech.languages.values) l.file.name}, hasLength(5));
+      d.deleteSync(recursive: true);
+    });
+
+    // SPEECH_LIB is the built library, SPEECH_FILES a folder with the packed
+    // language files, and SPEECH_SAY a recording in Gujarati.
+    test('a language: fetched, unpacked and heard with the real library', () async {
+      final e = Platform.environment, d = Directory.systemTemp.createTempSync('speech');
+      final s = Speech(dir: d.path, library: e['SPEECH_LIB'], client: MockClient((r) async => http.Response.bytes(File('${e['SPEECH_FILES']}/${r.url.pathSegments.last}').readAsBytesSync(), 200)));
+      expect(s.available, isTrue);
+      final seen = <double>[];
+      s.addListener(() => seen.add(s.progress));
+      await s.fetch('gu');
+      expect([...s.ready, s.toFetch('hi'), seen.last > 0.95], ['gu', 'pa', 'or', 'as', 'si', 31845599, true]);
+      final heard = <double>[];
+      final said = await Future.wait([s.transcribe(e['SPEECH_SAY']!, 'gu', heard: heard.add), s.transcribe(e['SPEECH_SAY']!, 'gu')]);
+      expect(said.first, matches(RegExp('[અ-હ]{3}')));
+      expect(said.first, said.last);
+      await expectLater(s.transcribe(Platform.resolvedExecutable, 'gu'), throwsA(isA<TranscribeException>()));
+      stdout.writeln('${said.first.substring(0, 60)} $heard');
+      d.deleteSync(recursive: true);
+    }, skip: Platform.environment['SPEECH_LIB'] == null ? 'needs the built library' : false, timeout: const Timeout(Duration(minutes: 2)));
 
     test('offline: the recording is safe, and is tried again later', () async {
       var online = false;
