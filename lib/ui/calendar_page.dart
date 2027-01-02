@@ -10,6 +10,8 @@ import 'meeting_sheet.dart';
 import 'note_card.dart';
 import 'note_page.dart';
 import 'scope.dart';
+import 'sticky_board.dart';
+import 'theme.dart';
 
 /// Seven columns of days, for the habits and the calendar alike.
 class MonthGrid extends StatelessWidget {
@@ -57,12 +59,13 @@ class _CalendarPageState extends State<CalendarPage> {
   @override
   Widget build(BuildContext context) {
     final store = context.store, c = context.colors, now = DateTime.now(), today = dateOnly(now);
-    final written = <DateTime, List<Note>>{}, due = <DateTime, List<(DateTime, Note, Task?)>>{}, meetings = <DateTime, List<Note>>{};
+    final written = <DateTime, List<Note>>{}, due = <DateTime, List<(DateTime, Note, Task?)>>{}, meetings = <DateTime, List<Note>>{}, stickies = <DateTime, List<Note>>{};
     void add(DateTime at, Note n, [Task? t]) => (due[dateOnly(at)] ??= []).add((at, n, t));
     for (final n in store.notes) {
       (written[dateOnly(n.created)] ??= []).add(n);
       if (n.reminder case final r?) add(r, n);
       if (n.meeting case final m?) (meetings[dateOnly(m.at)] ??= []).add(n);
+      if (n.sticky case final s? when s.due != null && s.done == null) (stickies[s.due!] ??= []).add(n);
       for (final t in n.tasks) {
         if (t.due case final d?) add(d, n, t);
       }
@@ -73,7 +76,7 @@ class _CalendarPageState extends State<CalendarPage> {
 
     Widget dot(bool on, Color colour) => Container(width: 6, height: 6, margin: const EdgeInsets.symmetric(horizontal: 1.5), decoration: BoxDecoration(shape: BoxShape.circle, color: on ? colour : Colors.transparent));
     Widget cell(DateTime d) {
-      final on = d == _day, some = written[d]?.length ?? 0, later = (due[d]?.length ?? 0) + (meetings[d]?.length ?? 0);
+      final on = d == _day, some = written[d]?.length ?? 0, later = (due[d]?.length ?? 0) + (meetings[d]?.length ?? 0) + (stickies[d]?.length ?? 0);
       return Semantics(
         button: true,
         selected: on,
@@ -131,10 +134,21 @@ class _CalendarPageState extends State<CalendarPage> {
               ),
             ),
             Padding(padding: const EdgeInsets.fromLTRB(4, 20, 4, 0), child: Text(dayLabel(_day, now), style: context.text.titleLarge)),
-            if (notes.isEmpty && waiting.isEmpty && planned.isEmpty && habits.isEmpty)
+            if (notes.isEmpty && waiting.isEmpty && planned.isEmpty && habits.isEmpty && !stickies.containsKey(_day))
               Padding(padding: const EdgeInsets.fromLTRB(4, 8, 4, 0), child: Text(_day.isAfter(today) ? 'Nothing due' : 'Nothing written', style: context.text.bodyMedium?.copyWith(color: c.onSurfaceVariant))),
             if (planned.isNotEmpty) heading(planned.length == 1 ? '1 meeting' : '${planned.length} meetings'),
             for (final n in planned) MeetingTile(note: n),
+            if (stickies[_day] case final list?) ...[
+              heading(list.length == 1 ? 'Sticky note' : 'Sticky notes'),
+              for (final n in list)
+                ListTile(
+                    contentPadding: const EdgeInsets.only(left: 12, right: 12),
+                    leading: Icon(stickyIcon, color: c.tertiary),
+                    title: Text(n.label, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(n.sticky!.renewal ? 'To renew' : 'Goal'),
+                    trailing: StickyLeft(sticky: n.sticky!),
+                    onTap: () => openNote(context, n)),
+            ],
             if (waiting.isNotEmpty) heading('Due'),
             for (final (at, n, t) in waiting)
               t != null

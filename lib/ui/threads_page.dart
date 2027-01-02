@@ -7,6 +7,7 @@ import '../core/threads.dart';
 import '../data/store.dart';
 import 'category_sheet.dart';
 import 'scope.dart';
+import 'sticky_board.dart';
 import 'stream_page.dart';
 import 'theme.dart';
 import 'views.dart';
@@ -151,6 +152,7 @@ class _ThreadsPageState extends State<ThreadsPage> {
           child: ListView(padding: const EdgeInsets.fromLTRB(8, 4, 8, 96), children: [
             if (_kind == null) ...[
               ListTile(leading: const SizedBox(width: 44, child: Icon(Icons.all_inbox_outlined)), title: const Text('All notes'), trailing: Text('${store.notes.length}'), onTap: () => _stream('All notes', (s) => s.notes.toList(), composer: true, hint: 'Everything you save shows here by date.')),
+              ListTile(leading: const SizedBox(width: 44, child: Icon(stickyIcon)), title: const Text('Sticky notes'), trailing: Text('${store.stickies.length}'), onTap: () => openBoard(context)),
               ListTile(leading: const SizedBox(width: 44, child: Icon(Icons.archive_outlined)), title: const Text('Archive'), trailing: Text('${store.allNotes.length - store.notes.length}'), onTap: () => _stream('Archive', (s) => s.allNotes.where((n) => n.archived).toList(), hint: 'Archived notes keep out of the way here.')),
               for (final v in store.views)
                 ListTile(

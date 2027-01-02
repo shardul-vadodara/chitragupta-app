@@ -5,6 +5,7 @@ import 'frontmatter.dart';
 import 'links.dart';
 import 'meeting.dart';
 import 'repeat.dart';
+import 'sticky.dart';
 import 'tasks.dart';
 import 'threads.dart';
 
@@ -27,6 +28,7 @@ const noteKeys = {
   'title', 'created', 'type', 'tags', 'people', 'project', 'event', 'followup', 'followup_repeat', //
   'meeting', 'meeting_minutes', 'meeting_kind', 'meeting_reminder', 'meeting_link', 'reply_to', 'references',
   'starred', 'duration', 'source', 'site', 'author', 'archived_from', 'clip_note', 'exclude_ai',
+  'sticky', 'sticky_due', 'sticky_repeat', 'sticky_remind', 'sticky_monthly', 'sticky_color', 'sticky_done',
   'category', 'reaction', 'heard', // an earlier app's
   'tag', 'aliases', 'alias', 'cssclasses', 'cssclass',
 };
@@ -49,6 +51,7 @@ class Note {
     this.reminder,
     this.repeat,
     this.meeting,
+    this.sticky,
     this.refs = const [],
     this.starred = false,
     this.duration,
@@ -78,6 +81,7 @@ class Note {
   DateTime? reminder; // `followup:`
   Repeat? repeat; // of the reminder: `followup_repeat:`
   Meeting? meeting;
+  Sticky? sticky; // a goal or a renewal, kept on the board
   List<String> refs; // stems of the notes this one refers to
   bool starred;
   Duration? duration;
@@ -246,6 +250,7 @@ Note? parseNote(String text, {required String dir, required String stem, require
     reminder: DateTime.tryParse(_str(v['followup'])),
     repeat: Repeat.parse(_opt(v['followup_repeat'])),
     meeting: _meeting(v),
+    sticky: Sticky.parse(v),
     refs: {...linkNames(v['reply_to']), ...linkNames(v['references'])}.toList(),
     starred: v['starred'] == true,
     duration: parseDuration(v['duration']),
@@ -302,6 +307,10 @@ String renderNote(Note n) {
   put('meeting_kind', wm?.call, m?.call, () => m == null ? null : ['meeting_kind: ${m.call ? 'call' : 'meeting'}']);
   put('meeting_reminder', wm?.remind, m?.remind, () => m?.remind == null ? null : ['meeting_reminder: ${m!.remind}']);
   put('meeting_link', wm?.join, m?.join, () => one('meeting_link', m?.join));
+  final before = Sticky.write(was.sticky), sticky = Sticky.write(n.sticky);
+  for (final k in sticky.keys) {
+    put(k, before[k], sticky[k], () => sticky[k] == null ? null : ['$k: ${sticky[k]}']);
+  }
   if (jsonEncode(was.refs) != jsonEncode(n.refs)) {
     // The first goes in reply_to, which holds one link; the rest beside it.
     fm.set('reply_to', link('reply_to', n.refs.firstOrNull));

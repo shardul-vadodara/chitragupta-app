@@ -4,6 +4,8 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart';
 import 'package:chitragupta/core/meeting.dart';
+import 'package:chitragupta/core/repeat.dart';
+import 'package:chitragupta/core/sticky.dart';
 import 'package:chitragupta/core/dates.dart';
 import 'package:chitragupta/core/habit.dart';
 import 'package:chitragupta/core/note.dart';
@@ -683,6 +685,96 @@ void main() {
     await settle(t);
     expect(find.text('Record'), findsOneWidget);
     await shot(t, 'meeting_note');
+  });
+
+  testWidgets('sticky notes: made from +, on Today and the board, renewed and undone', (t) async {
+    final today = dateOnly(DateTime.now());
+    await open(t, seed: () async {
+      final s = h.store;
+      await s.addSticky(Sticky(renewal: true, due: addDays(today, 12), every: Repeat.parse('every year'), remind: const [30, 7, 1]), title: 'Car insurance', text: 'Policy 4471, ₹14,200\nCall the agent for a better price');
+      await s.addSticky(Sticky(renewal: true, due: addDays(today, -2), every: Repeat.parse('every year'), colour: 'orange'), title: 'Domain name');
+      await s.addSticky(Sticky(renewal: true, due: addDays(today, 900), every: Repeat.parse('every 10 years'), colour: 'blue'), title: 'Passport');
+      final g = await s.addSticky(Sticky(due: addDays(today, 200), monthly: true), title: 'Finish the book', text: 'Twelve chapters, one a month', steps: ['Outline', 'First draft', 'Edit']);
+      await s.tickTask(g, g.tasks.first, true);
+      await s.addSticky(const Sticky(colour: 'purple'), title: 'ગીતાના અઢાર અધ્યાય કંઠસ્થ કરવા');
+    });
+    expect(find.text('See all 5'), findsOneWidget);
+    await shot(t, 'sticky_today');
+    await t.tap(find.text('Inbox').last);
+    await settle(t);
+    await t.tap(find.byTooltip('Attach or add'));
+    await settle(t);
+    await t.ensureVisible(find.text('Sticky note'));
+    await t.tap(find.text('Sticky note'));
+    await settle(t);
+    await shot(t, 'sticky_goal');
+    await t.tap(find.text('Renewal'));
+    await settle(t);
+    await t.enterText(find.widgetWithText(TextField, 'Title'), 'Gas cylinder');
+    await t.tap(find.text('Put on the board'));
+    await settle(t);
+    expect(find.text('A renewal needs a date'), findsOneWidget);
+    await shot(t, 'sticky_renewal');
+    await t.ensureVisible(find.text('Choose a date'));
+    await t.tap(find.text('Choose a date'));
+    await settle(t);
+    await t.tap(find.text('OK'));
+    await settle(t);
+    await t.ensureVisible(find.text('6 months'));
+    await t.tap(find.text('6 months'));
+    await settle(t);
+    await t.tap(find.text('Put on the board'));
+    await until(t, () => h.store.stickies.length == 6);
+    final made = h.store.notes.firstWhere((n) => n.title == 'Gas cylinder').sticky!;
+    expect([made.due, made.every!.rule, made.remind, made.colour], [addDays(today, 30), 'every 6 months', [30, 7, 1], 'yellow']);
+    await t.tap(find.text('Open'));
+    await settle(t);
+    await shot(t, 'sticky_board');
+
+    await t.tap(find.text('Mark renewed').first);
+    await until(t, () => h.store.notes.firstWhere((n) => n.title == 'Domain name').sticky!.due!.isAfter(today));
+    await t.tap(find.text('Undo'));
+    await until(t, () => h.store.notes.firstWhere((n) => n.title == 'Domain name').sticky!.due!.isBefore(today));
+    await t.ensureVisible(find.text('Finish the book'));
+    await settle(t);
+    await t.tap(find.text('Finish the book'));
+    await settle(t);
+    await shot(t, 'sticky_note');
+    await t.tap(find.text('Mark reached'));
+    await until(t, () => h.store.stickiesDone.isNotEmpty);
+    expect(find.text('Put back on the board'), findsOneWidget);
+    await t.pageBack();
+    await settle(t);
+    await t.scrollUntilVisible(find.text('1 finished'), 200, scrollable: find.byType(Scrollable).last);
+    expect(find.text('1 finished'), findsOneWidget);
+  });
+
+  testWidgets('a note made sticky, and the board in the dark on a desktop', (t) async {
+    await open(t, size: const Size(1280, 800), seed: () async {
+      await h.store.addText('Learn to swim');
+      for (final (i, c) in stickyColours.indexed) {
+        await h.store.addSticky(Sticky(renewal: i.isEven, due: addDays(dateOnly(DateTime.now()), i * 20 - 5), colour: c), title: 'Card $c', text: 'Some words about it');
+      }
+      h.store.settings.themeMode = ThemeMode.dark;
+    });
+    await t.tap(find.text('Inbox').last);
+    await settle(t);
+    await t.tap(find.text('Learn to swim'));
+    await settle(t);
+    await t.tap(find.byType(PopupMenuButton<String>).first);
+    await settle(t);
+    await t.tap(find.text('Make sticky'));
+    await settle(t);
+    await t.tap(find.text('Put on the board'));
+    await until(t, () => h.store.stickies.length == 7);
+    expect(h.store.inbox, isEmpty);
+    await t.pageBack();
+    await settle(t);
+    await t.tap(find.text('Threads').last);
+    await settle(t);
+    await t.tap(find.text('Sticky notes'));
+    await settle(t);
+    await shot(t, 'sticky_dark');
   });
 
   testWidgets('a task made to repeat, from its menu', (t) async {

@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:chitragupta/core/suggest.dart';
 import 'package:chitragupta/core/repeat.dart';
+import 'package:chitragupta/core/dates.dart';
+import 'package:chitragupta/core/sticky.dart';
 import 'package:chitragupta/core/meeting.dart';
 import 'package:chitragupta/core/filter.dart';
 import 'package:chitragupta/core/habit.dart';
@@ -324,6 +326,56 @@ void main() {
       final r = pendingReminders([at(10)], [], now).single;
       expect((r.at, r.title, r.body, r.button), (DateTime(2026, 12, 21, 14, 50), 'Budget', 'Meeting at 3:00 PM · Asha', 'Join'));
       expect(pendingReminders([at(null)], [], now), isEmpty);
+    });
+  });
+
+  group('sticky notes', () {
+    final now = DateTime(2027, 1, 2, 12);
+    Note note(Sticky? s) => Note(stem: 'TN 1', dir: '/v', created: now, type: NoteType.text, title: 'Car insurance')..sticky = s;
+
+    test('are kept in properties of their own', () {
+      final s = Sticky(renewal: true, due: DateTime(2027, 3, 4), every: Repeat.parse('every year'), remind: const [30, 7, 1], colour: 'pink');
+      final text = renderNote(note(s)), back = parseNote(text, dir: '/v', stem: 'TN 1', fallback: now)!;
+      expect(text, contains('sticky: renewal\nsticky_due: 2027-03-04\nsticky_repeat: "every year"\nsticky_remind: [30, 7, 1]\nsticky_color: pink\n'));
+      expect((back.sticky!.renewal, back.sticky!.due, back.sticky!.every!.rule, back.sticky!.colour), (true, DateTime(2027, 3, 4), 'every year', 'pink'));
+      expect(renderNote(back), text);
+      back.sticky = null;
+      expect(renderNote(back), isNot(contains('sticky')));
+      final goal = parseNote('---\ntype: text\nsticky: Goal\nsticky_color: mauve\nsticky_due: soon\n---\n', dir: '/v', stem: 'g', fallback: now)!.sticky!;
+      expect((goal.renewal, goal.colour, goal.due), (false, 'green', null));
+      expect(parseNote('---\ntype: text\nsticky: true\n---\n', dir: '/v', stem: 'g', fallback: now)!.sticky, isNull, reason: 'not ours');
+    });
+
+    test('renewing early, late and once', () {
+      DateTime? next(DateTime due, String? rule, DateTime on) => Sticky(renewal: true, due: due, every: Repeat.parse(rule)).finish(on).due;
+      expect(next(DateTime(2027, 3, 4), 'every year', DateTime(2027, 2, 10, 18)), DateTime(2028, 3, 4), reason: 'paid early');
+      expect(next(DateTime(2027, 3, 4), 'every year', DateTime(2027, 3, 4, 18)), DateTime(2028, 3, 4), reason: 'on the day');
+      expect(next(DateTime(2026, 12, 20), 'every 3 months', now), DateTime(2027, 3, 20), reason: 'late');
+      expect(next(DateTime(2027, 1, 31), 'every month on the 31st', now), DateTime(2027, 2, 28));
+      final once = Sticky(renewal: true, due: DateTime(2027, 3, 4)).finish(now);
+      expect((once.done, once.due), (DateTime(2027, 1, 2), DateTime(2027, 3, 4)));
+      expect(const Sticky(monthly: true).finish(now).done, DateTime(2027, 1, 2));
+    });
+
+    test('say how long is left, and the pressing come first', () {
+      Sticky due(int days, {bool renewal = true, List<int> remind = const [30]}) => Sticky(renewal: renewal, due: addDays(dateOnly(now), days), remind: remind);
+      expect([for (final d in [-1, 0, 1, 12, 100, 1500]) due(d).left(now)], ['1 day overdue', 'Due today', 'Due tomorrow', '12 days left', '3 months left', '4 years left']);
+      expect([due(-1), due(30), due(31), due(80, remind: [90])].map((s) => s.state(now)), [StickyState.late, StickyState.near, StickyState.calm, StickyState.near]);
+      final far = due(200), near = due(5), goal = due(300, renewal: false), open = const Sticky();
+      expect([far, open, goal, near]..sort((a, b) => Sticky.order(a, b, now)), [near, goal, open, far]);
+    });
+
+    test('remind ahead at nine, and a goal on the first', () {
+      List<PendingReminder> of(Sticky s) => pendingReminders([note(s)], [], now);
+      final r = of(Sticky(renewal: true, due: DateTime(2027, 1, 12), remind: const [30, 7, 1, 0]));
+      expect(r.map((r) => (r.at, r.body)), [
+        (DateTime(2027, 1, 5, 9), 'Renew in 7 days, by 12 Jan 2027'),
+        (DateTime(2027, 1, 11, 9), 'Renew tomorrow'),
+        (DateTime(2027, 1, 12, 9), 'Renew today'),
+      ]);
+      expect({for (final x in r) x.id}, hasLength(3));
+      expect(of(const Sticky(monthly: true)).first.at, DateTime(2027, 2, 1, 9));
+      expect(of(Sticky(monthly: true, done: now)), isEmpty);
     });
   });
 

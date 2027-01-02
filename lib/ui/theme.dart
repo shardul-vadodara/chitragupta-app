@@ -91,6 +91,21 @@ String threadWords() {
   return (c.surfaceContainerHigh, c.onSurface);
 }
 
+const stickyIcon = Icons.sticky_note_2_outlined;
+
+/// Paper and ink of a sticky note, by the colour's name.
+(Color, Color) stickyLook(String colour, Brightness b) {
+  final (light, dark) = switch (colour) {
+    'green' => (0xFFD3EBC9, 0xFF2F4A2B),
+    'blue' => (0xFFCDE4F5, 0xFF24445B),
+    'pink' => (0xFFF9D3DA, 0xFF5B2E3A),
+    'purple' => (0xFFE2D8F5, 0xFF43355F),
+    'orange' => (0xFFFBD9B9, 0xFF5B3A1E),
+    _ => (0xFFFBEBA6, 0xFF544715),
+  };
+  return b == Brightness.dark ? (Color(dark), const Color(0xFFF3F1EA)) : (Color(light), const Color(0xFF23261F));
+}
+
 /// Fill and mark for one day of a habit. Never colour alone: each state also
 /// has its own mark.
 (Color, Color, IconData?) dayLook(DayState s, ColorScheme c) => switch (s) {

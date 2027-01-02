@@ -13,6 +13,7 @@ Speak it, write it, share it. A second brain for Android and Windows that keeps 
 - **Mention**: type `@` to link a person, project, event or note. Each shows where it is mentioned. Links typed in Obsidian count too.
 - **Views**: narrow a search by thread, tag, date or kind, and save it to the top of Threads.
 - **Today**: the day's tasks, what is due, and your habits.
+- **Sticky notes**: long-term goals, and things to renew by a date. Coloured cards on Today and on a board, with reminders well ahead. *Mark renewed* moves one to its next date.
 - **Meetings and calls**: plan one from **+** or the calendar, with a reminder and a button to join or call. What you write or record for it stays in its note.
 - **Repeat**: tasks and reminders can come back daily, on chosen weekdays, monthly or yearly.
 - **Templates**: save any note as a template and start new ones from it. Files in the vault's `Templates` folder work too, with `{{date}}`, `{{time}}` and `{{title}}`.
@@ -42,7 +43,7 @@ Nothing else is sent. There are no analytics. The API key is stored encrypted on
 
 ## Files
 
-A note is a `.md` file: YAML frontmatter, then `## Context` (or `## Note`), `## Tasks` and `## Transcript`. A recording sits beside its note under the same name. A repeating task is written `- [ ] Water plants 🔁 every week on Monday ⏰ 2027-01-04 09:00`, with the words the Obsidian Tasks plugin uses. A meeting is a note with `meeting` properties. Habits are one file each. Saved views are in `views.json`. Edit anything in Obsidian: properties and headings that the app does not know are left alone.
+A note is a `.md` file: YAML frontmatter, then `## Context` (or `## Note`), `## Tasks` and `## Transcript`. A recording sits beside its note under the same name. A repeating task is written `- [ ] Water plants 🔁 every week on Monday ⏰ 2027-01-04 09:00`, with the words the Obsidian Tasks plugin uses. A meeting is a note with `meeting` properties, and a sticky note one with `sticky` properties. Habits are one file each. Saved views are in `views.json`. Edit anything in Obsidian: properties and headings that the app does not know are left alone.
 
 ## Build
 

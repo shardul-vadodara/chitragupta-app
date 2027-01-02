@@ -10,6 +10,7 @@ import 'meeting_sheet.dart';
 import 'note_page.dart';
 import 'note_card.dart';
 import 'scope.dart';
+import 'sticky_board.dart';
 import 'update_banner.dart';
 
 /// The day at a glance: capture, today's tasks, what is due, and habits.
@@ -23,7 +24,7 @@ class TodayPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.store, c = context.colors, now = DateTime.now(), today = dateOnly(now), tomorrow = addDays(today, 1);
-    final bundle = store.bundle(today), left = store.leftOver(today), inbox = store.toFile, meetings = store.meetingsOn(today);
+    final bundle = store.bundle(today), left = store.leftOver(today), inbox = store.toFile, meetings = store.meetingsOn(today), stickies = store.stickies;
     // Dated tasks and reminders from anywhere, late ones included.
     final due = <(DateTime, Note, Task?)>[
       for (final n in store.notes) ...[
@@ -112,6 +113,10 @@ class TodayPage extends StatelessWidget {
                         onTap: openInboxTab),
                   ),
                 ),
+              if (stickies.isNotEmpty)
+                section('Sticky notes',
+                    trailing: TextButton(onPressed: () => openBoard(context), child: Text(stickies.length > 4 ? 'See all ${stickies.length}' : 'Board')),
+                    child: Padding(padding: const EdgeInsets.only(right: 4), child: StickyGrid(notes: stickies.take(4).toList(), lines: 2))),
               if (meetings.isNotEmpty) section('Meetings', child: Column(children: [for (final n in meetings) MeetingTile(note: n)])),
               section(
                 'Tasks',

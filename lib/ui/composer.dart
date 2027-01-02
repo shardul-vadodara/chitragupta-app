@@ -16,6 +16,8 @@ import 'note_card.dart';
 import 'note_page.dart';
 import 'paste.dart';
 import 'scope.dart';
+import 'sticky_board.dart';
+import 'sticky_sheet.dart';
 import 'search_page.dart';
 import 'template_sheet.dart';
 import 'theme.dart';
@@ -191,6 +193,13 @@ class _ComposerState extends State<Composer> {
     context.say('Planned for ${whenLabel(n.meeting!.at, DateTime.now())}');
   }
 
+  Future<void> _sticky() async {
+    final n = await editSticky(context, to: widget.to);
+    if (n == null || !mounted) return;
+    _sent();
+    context.say('On your board', action: 'Open', onAction: () => openBoard(context));
+  }
+
   Future<void> _reference() async {
     final picked = await Navigator.of(context).push<List<Note>>(MaterialPageRoute(builder: (_) => const SearchPage(picking: true)));
     if (picked != null) widget.onRefs({...widget.refs, for (final n in picked) n.stem}.toList());
@@ -221,6 +230,7 @@ class _ComposerState extends State<Composer> {
               (Icons.photo_library_outlined, 'Photos, videos and files', 'Add a caption before saving', _files),
               (Icons.checklist, 'Checklist', 'Several tasks at once', _checklist),
               (Icons.event_outlined, 'Meeting or call', 'With a reminder, and a button to join', _meeting),
+              (stickyIcon, 'Sticky note', 'A goal, or something to renew', _sticky),
               (Icons.copy_all_outlined, 'Template', 'Start from a note you use often', _template),
               (Icons.reply_all, 'Refer to past notes', 'Choose one or more to answer', _reference),
               (Icons.alternate_email, 'Mention', 'Or type @ while writing', _mention),

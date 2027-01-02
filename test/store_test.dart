@@ -10,6 +10,7 @@ import 'package:chitragupta/core/dates.dart';
 import 'package:chitragupta/core/filter.dart';
 import 'package:chitragupta/core/habit.dart';
 import 'package:chitragupta/core/note.dart';
+import 'package:chitragupta/core/sticky.dart';
 import 'package:chitragupta/core/template.dart';
 import 'package:chitragupta/core/threads.dart';
 import 'package:flutter/services.dart';
@@ -587,6 +588,21 @@ void main() {
       expect(h.store.work, isEmpty);
       h.end();
     });
+  });
+
+  test('a sticky note: off the Inbox, renewed with its steps to do again, finished', () async {
+    final h = await Harness.start();
+    final s = h.store, today = dateOnly(DateTime.now());
+    final n = await s.addSticky(Sticky(renewal: true, due: addDays(today, 3), every: Repeat.parse('every year')), title: 'Insurance', text: 'Policy 12', steps: ['Get quotes']);
+    await s.addSticky(const Sticky(), title: 'Book', to: [web]);
+    expect([s.inbox.length, s.toFile, for (final x in s.stickies) x.title], [0, 0, 'Insurance', 'Book']);
+    await s.tickTask(n, n.tasks.single, true);
+    final next = await s.finishSticky(n);
+    expect((next.sticky!.done, next.sticky!.due!.isAfter(addDays(today, 300)), next.tasks.single.done, next.body), (null, true, false, 'Policy 12'));
+    await s.finishSticky(s.stickies.firstWhere((x) => x.title == 'Book'));
+    await s.refresh();
+    expect(([for (final x in s.stickies) x.title].join(), s.stickiesDone.single.title, s.notes.length), ('Insurance', 'Book', 2));
+    h.end();
   });
 
   test('a meeting: with its person, recorded in the same note, a second time beside it', () async {

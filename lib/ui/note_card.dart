@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/sticky.dart';
 import '../core/dates.dart';
 import '../core/links.dart';
 import '../core/note.dart';
@@ -63,12 +64,13 @@ class NoteCard extends StatelessWidget {
               TextButton(style: TextButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: () => openAndClip(context, n), child: const Text('Open and clip')),
             ]),
           ),
-        if (n.tags.isNotEmpty || filed.isNotEmpty || n.reminder != null || n.meeting != null || store.suggestionsFor(n).isNotEmpty)
+        if (n.tags.isNotEmpty || filed.isNotEmpty || n.reminder != null || n.meeting != null || n.sticky != null || store.suggestionsFor(n).isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Wrap(spacing: 6, runSpacing: 6, children: [
               for (final t in filed) ThreadBadge(id: t),
               if (n.meeting case final m?) _Pill(icon: m.call ? Icons.call_outlined : Icons.groups_outlined, text: whenLabel(m.at, DateTime.now())),
+              if (n.sticky case final s?) _Pill(icon: stickyIcon, text: [s.renewal ? 'Renewal' : 'Goal', ?s.left(DateTime.now())].join(' · '), late: s.state(DateTime.now()) == StickyState.late),
               if (store.suggestionsFor(n).length case final k when k > 0) _Pill(icon: Icons.auto_awesome_outlined, text: k == 1 ? '1 suggested task' : '$k suggested tasks'),
               if (n.reminder != null) _Pill(icon: Icons.notifications_none, text: [whenLabel(n.reminder!, DateTime.now()), ?n.repeat?.label].join(' · '), late: n.reminder!.isBefore(DateTime.now())),
               for (final t in n.tags) Text('#$t', style: small.copyWith(color: c.primary)),

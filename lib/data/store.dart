@@ -11,6 +11,7 @@ import '../core/links.dart';
 import '../core/meeting.dart';
 import '../core/note.dart';
 import '../core/reminder_plan.dart';
+import '../core/sticky.dart';
 import '../core/suggest.dart';
 import '../core/tasks.dart';
 import '../core/template.dart';
@@ -70,7 +71,19 @@ class Store extends ChangeNotifier {
       return c != 0 ? c : b.stem.compareTo(a.stem);
     });
   Iterable<Note> get notes => allNotes.where((n) => !n.archived);
-  List<Note> get inbox => notes.where((n) => n.isInbox).toList();
+  List<Note> get inbox => notes.where((n) => n.isInbox && n.sticky == null).toList();
+
+  /// Goals and renewals on the board, the most pressing first.
+  List<Note> get stickies {
+    final now = DateTime.now();
+    return [for (final n in notes) if (n.sticky case final s? when s.done == null) n]..sort((a, b) {
+        final c = Sticky.order(a.sticky!, b.sticky!, now);
+        return c != 0 ? c : b.created.compareTo(a.created);
+      });
+  }
+
+  /// Those finished, the latest first.
+  List<Note> get stickiesDone => [for (final n in notes) if (n.sticky?.done != null) n]..sort((a, b) => b.sticky!.done!.compareTo(a.sticky!.done!));
   List<Thread> get threads => _threads ??= buildThreads(notes, started: _started, pins: _pins, closed: _closed);
   Note? byStem(String stem) => (_byStem ??= {for (final n in allNotes.reversed) n.stem.toLowerCase(): n})[stem.toLowerCase()];
 
@@ -281,6 +294,23 @@ class Store extends ChangeNotifier {
       _create(NoteType.text, to: {...to, for (final p in people) ThreadId(ThreadKind.person, p)}.toList(), fill: (n) {
         n.title = title.trim().isEmpty ? meetingTitle(m, people) : title.trim();
         n.meeting = m;
+      });
+
+  Future<Note> addSticky(Sticky s, {required String title, String text = '', List<String> steps = const [], List<ThreadId> to = const []}) => _create(NoteType.text, to: to, fill: (n) {
+        n.title = title.trim();
+        n.body = text.trim();
+        n.tasks = [for (final t in steps) Task(t)];
+        n.sticky = s;
+      });
+
+  /// Renewed, or reached. What comes back starts again with its steps to do.
+  Future<Note> finishSticky(Note n) => update(n, (x) {
+        x.sticky = x.sticky?.finish(DateTime.now());
+        if (x.sticky?.done == null) {
+          for (final t in x.tasks) {
+            if (t.repeat == null) t.done = false;
+          }
+        }
       });
 
   static String meetingTitle(Meeting m, List<String> people) => people.isEmpty ? m.word : '${m.word} with ${people.join(', ')}';

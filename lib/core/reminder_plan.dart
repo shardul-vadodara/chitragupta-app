@@ -48,6 +48,8 @@ List<PendingReminder> pendingReminders(Iterable<Note> notes, Iterable<Habit> hab
         if (n.reminder != null)
           for (final at in _times(n.reminder!, n.repeat, now))
             PendingReminder(reminderId('${n.path}#note${at == n.reminder ? '' : '@${isoMinute(at)}'}'), n.label, 'Reminder', at, 'note:${n.stem}'),
+        if (n.sticky case final s?)
+          for (final (key, at, words) in s.reminders(now)) PendingReminder(reminderId('${n.path}#sticky:$key'), n.label, words, at, 'note:${n.stem}'),
         if (n.meeting case final m? when m.remind != null)
           if (m.at.subtract(Duration(minutes: m.remind!)) case final at when at.isAfter(now))
             PendingReminder(reminderId('${n.path}#meeting'), n.label, [m.remind == 0 ? '${m.word} now' : '${m.word} at ${clock(m.at)}', ...n.people].join(' · '), at, 'note:${n.stem}', button: m.button),

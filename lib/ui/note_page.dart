@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/dates.dart';
 import '../core/meeting.dart';
+import '../core/sticky.dart';
 import '../core/suggest.dart';
 import '../core/links.dart';
 import '../core/note.dart';
@@ -23,6 +24,9 @@ import 'mentions.dart';
 import 'note_card.dart';
 import 'paste.dart';
 import 'scope.dart';
+import 'sticky_board.dart';
+import 'sticky_sheet.dart';
+import 'theme.dart';
 import 'stream_page.dart';
 import 'template_sheet.dart';
 import 'threads_page.dart';
@@ -254,6 +258,47 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _stickyCard(Note n, Sticky s) {
+    final (bg, fg) = stickyLook(s.colour, context.colors.brightness);
+    final ink = context.text.bodyMedium!.copyWith(color: fg);
+    return Card(
+      color: bg,
+      margin: const EdgeInsets.only(top: 8, bottom: 4),
+      child: DefaultTextStyle(
+        style: ink,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(s.renewal ? Icons.autorenew : Icons.flag_outlined, color: fg),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(s.due == null ? (s.renewal ? 'Renewal' : 'Goal') : '${s.renewal ? 'Renew' : 'Reach it'} by ${stickyDay(s)}', style: context.text.titleMedium?.copyWith(color: fg)),
+                  if (s.left(DateTime.now()) != null) Padding(padding: const EdgeInsets.only(top: 4), child: StickyLeft(sticky: s)),
+                ]),
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Sticky note options',
+                iconColor: fg,
+                itemBuilder: (_) => const [PopupMenuItem(value: 'edit', child: Text('Change')), PopupMenuItem(value: 'remove', child: Text('Take off the board, keep the note'))],
+                onSelected: (v) async {
+                  await _save();
+                  if (!mounted) return;
+                  v == 'edit' ? await editSticky(context, note: _note ?? n) : await attempt(context, 'Saving', () => _store.update(n, (x) => x.sticky = null));
+                },
+              ),
+            ]),
+            const SizedBox(height: 8),
+            s.done == null
+                ? FilledButton.icon(onPressed: () => finishSticky(context, n), icon: const Icon(Icons.check, size: 18), label: Text(s.renewal ? 'Mark renewed' : 'Mark reached'))
+                : FilledButton.tonalIcon(onPressed: () => attempt(context, 'Saving', () => _store.update(n, (x) => x.sticky = x.sticky?.copy(open: true))), icon: const Icon(Icons.undo, size: 18), label: const Text('Put back on the board')),
+          ]),
+        ),
+      ),
+    );
+  }
+
   Widget _suggested(Note n, List<Suggestion> list) {
     final c = context.colors;
     Future<void> take(List<Suggestion> some) async {
@@ -323,6 +368,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
               const PopupMenuItem(value: 'share', child: Text('Share')),
               const PopupMenuItem(value: 'template', child: Text('Save as template')),
               if (n.meeting == null) const PopupMenuItem(value: 'meeting', child: Text('Plan a meeting or call')),
+              if (n.sticky == null) const PopupMenuItem(value: 'sticky', child: Text('Make sticky')),
               if (!n.excludeFromAi && n.type != NoteType.clip) const PopupMenuItem(value: 'tasks', child: Text('Find tasks')),
               CheckedPopupMenuItem(value: 'private', checked: n.excludeFromAi, child: const Text('Never send to Sarvam')),
               PopupMenuItem(value: 'archive', child: Text(n.archived ? 'Restore from archive' : 'Archive')),
@@ -348,6 +394,8 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
                   await attempt(context, 'Sharing', () => shareNotes(store, [now]));
                 case 'meeting':
                   await planMeeting(context, note: now);
+                case 'sticky':
+                  await editSticky(context, note: now);
                 case 'tasks':
                   await _findTasks(now);
                 case 'template':
@@ -378,7 +426,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  if (n.isInbox) Text('Inbox', style: context.text.labelLarge?.copyWith(color: c.onSurfaceVariant)),
+                  if (n.isInbox && n.sticky == null) Text('Inbox', style: context.text.labelLarge?.copyWith(color: c.onSurfaceVariant)),
                   for (final t in threadsOf(n)) ThreadBadge(id: t),
                   for (final t in n.tags) Text('#$t', style: context.text.labelLarge?.copyWith(color: c.primary)),
                   Row(mainAxisSize: MainAxisSize.min, children: [
@@ -402,6 +450,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
                       icon: const Icon(Icons.open_in_new, size: 18),
                       label: Text([?n.author, n.site ?? n.source!].join(' · '), overflow: TextOverflow.ellipsis))),
             const SizedBox(height: 10),
+            if (n.sticky case final s?) _stickyCard(n, s),
             if (n.meeting case final m?) _meetingCard(n, m),
             if (n.type == NoteType.video) VideoTile(path: n.mediaPath!, length: n.duration),
             if (n.hasMedia) VoiceBar(note: n),
