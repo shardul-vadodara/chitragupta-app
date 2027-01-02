@@ -37,6 +37,20 @@ class Template {
     n.tags = {...tagList(v['tags']), ...inlineTags(n.body)}.toList();
   }
 
+  /// What a person edits: the title its notes get, and the text with its tasks.
+  (String, String) get words {
+    final fm = Frontmatter.parse(text);
+    return ('${fm.values['title'] ?? ''}'.trim(), fm.body.trim());
+  }
+
+  /// The file with other [words]; its other properties stay as they are.
+  String withWords(String title, String body) {
+    final fm = Frontmatter.parse(text), was = words;
+    if (title.trim() != was.$1) fm.set('title', title.trim().isEmpty ? null : ['title: ${jsonEncode(title.trim())}']);
+    fm.body = '\n${body.trim()}\n';
+    return fm.render();
+  }
+
   /// Where its notes belong when they are not begun inside a thread.
   List<ThreadId> get threads {
     final v = Frontmatter.parse(text).values, own = {for (final e in v.entries) '${e.key}'.toLowerCase(): e.value};

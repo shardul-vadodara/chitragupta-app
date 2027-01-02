@@ -52,6 +52,10 @@ class Settings {
   String? get newest => _prefs.getString('newest_version');
   set newest(String? v) => v == null ? _prefs.remove('newest_version') : _prefs.setString('newest_version', v);
 
+  /// Ready-made templates the person does not want to see.
+  Set<String> get hiddenTemplates => {...?_prefs.getStringList('hidden_templates')};
+  set hiddenTemplates(Set<String> v) => _prefs.setStringList('hidden_templates', [...v]);
+
   /// Windows: Ctrl+Alt+N from any program, which needs the app to stay near the clock.
   bool get quickKey => _prefs.getBool('quick_key') ?? true;
   set quickKey(bool v) => _prefs.setBool('quick_key', v);

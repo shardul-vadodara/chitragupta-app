@@ -10,6 +10,7 @@ import 'package:chitragupta/core/dates.dart';
 import 'package:chitragupta/core/filter.dart';
 import 'package:chitragupta/core/habit.dart';
 import 'package:chitragupta/core/note.dart';
+import 'package:chitragupta/core/starters.dart';
 import 'package:chitragupta/core/sticky.dart';
 import 'package:chitragupta/core/template.dart';
 import 'package:chitragupta/core/threads.dart';
@@ -232,6 +233,32 @@ void main() {
     await h.store.vault!.trashTemplate(again);
     expect(await h.store.vault!.templates(), hasLength(1));
     expect(Directory('${h.dir.path}/.trash').listSync().single.path, endsWith('Again.md'));
+  });
+
+  test('ready-made templates: whole, customised in the vault, edited without losing anything', () async {
+    final h = await Harness.start();
+    addTearDown(h.end);
+    final v = h.store.vault!;
+    expect({for (final s in starters) s.name}, hasLength(8));
+    for (final s in starters) {
+      final n = await h.store.addFromTemplate(s);
+      expect(n.title + n.body, isNot(contains('{{')), reason: s.name);
+      expect(n.tasks.length, '- [ ]'.allMatches(s.text).length, reason: s.name);
+      expect([for (final t in n.tasks) t.due].nonNulls, isEmpty, reason: s.name);
+      expect(n.tags, isEmpty);
+      expect(n.bodyParts.text, n.body, reason: s.name);
+    }
+    expect(Directory('${h.dir.path}/Templates').existsSync() || (await v.templates()).isNotEmpty, isFalse, reason: 'using one adds only the note');
+
+    final trip = starters.firstWhere((s) => s.name == 'Trip plan');
+    await v.addTemplate(trip.name, trip.withWords('Yatra {{date:YYYY}}', '${trip.words.$2}\n- [ ] Carry a shawl'));
+    final own = (await v.templates()).single;
+    expect((own.name, own.words.$1, own.words.$2.endsWith('Carry a shawl')), ('Trip plan', 'Yatra {{date:YYYY}}', true));
+    File(own.path).writeAsStringSync('---\nproject: "[[Garden]]"\n# mine\ntags: [a]\n---\nOld\n');
+    final t = (await v.templates()).single;
+    await expectLater(v.editTemplate(own, 'x'), throwsA(isA<FileSystemException>()), reason: 'changed elsewhere');
+    await v.editTemplate(t, t.withWords('', 'New'));
+    expect(File(own.path).readAsStringSync(), '---\nproject: "[[Garden]]"\n# mine\ntags: [a]\n---\n\nNew\n');
   });
 
   test('views persist, are renamed and removed; unknown entries stay', () async {

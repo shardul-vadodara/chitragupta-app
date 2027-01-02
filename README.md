@@ -16,7 +16,7 @@ Speak it, write it, share it. A second brain for Android and Windows that keeps 
 - **Sticky notes**: long-term goals, and things to renew by a date. Coloured cards on Today and on a board, with reminders well ahead. *Mark renewed* moves one to its next date.
 - **Meetings and calls**: plan one from **+** or the calendar, with a reminder and a button to join or call. What you write or record for it stays in its note.
 - **Repeat**: tasks and reminders can come back daily, on chosen weekdays, monthly or yearly.
-- **Templates**: save any note as a template and start new ones from it. Files in the vault's `Templates` folder work too, with `{{date}}`, `{{time}}` and `{{title}}`.
+- **Templates**: eight ready-made ones (meeting, daily and weekly review, project, book, study, trip, decision), which can be customised or hidden. Save any note as a template and start new ones from it. Files in the vault's `Templates` folder work too, with `{{date}}`, `{{time}}` and `{{title}}`.
 - **Calendar**: tap the date on Today to see any day's notes, what is due and habits.
 - **Habits**: tick, count or avoid, with streaks and a month view. Write about any day, past days too, with photos or a recording.
 

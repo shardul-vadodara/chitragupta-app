@@ -312,6 +312,11 @@ class Vault {
     await _writeText(path, text);
   }
 
+  Future<void> editTemplate(Template t, String text) async {
+    if (utf8.decode(await File(t.path).readAsBytes(), allowMalformed: true) != t.text) throw FileSystemException('The file was changed elsewhere. Open it again', t.path);
+    await _writeText(t.path, text);
+  }
+
   Future<void> trashTemplate(Template t) => _moveFile(t.path, p.join(root, '.trash', '${DateTime.now().microsecondsSinceEpoch} ${p.basename(t.path)}'));
 
   /// Leaves a copy of the note in `.trash`, before much of it is replaced.

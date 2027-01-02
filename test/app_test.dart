@@ -615,6 +615,57 @@ void main() {
     expect(h.store.notes.every((n) => n.bodyParts.text == 'Attended by\n\nDecided'), isTrue);
   });
 
+  testWidgets('ready-made templates: hidden, customised and used', (t) async {
+    await open(t);
+    await t.tap(find.text('Inbox').last);
+    await settle(t);
+    Future<void> sheet() async {
+      await t.tap(find.byTooltip('Attach or add'));
+      await settle(t);
+      await t.ensureVisible(find.text('Template'));
+      await t.tap(find.text('Template'));
+      await settle(t);
+    }
+
+    Future<void> option(String name, String what) async {
+      await t.ensureVisible(find.byTooltip('Options for $name'));
+      await settle(t);
+      await t.tap(find.byTooltip('Options for $name'));
+      await settle(t);
+      await t.tap(find.text(what));
+      await settle(t);
+    }
+
+    await sheet();
+    await shot(t, 'ready_made');
+    await option('Decision', 'Hide');
+    expect(find.text('Decision'), findsNothing);
+    await t.ensureVisible(find.text('Show 1 hidden'));
+    await t.tap(find.text('Show 1 hidden'));
+    await settle(t);
+    expect(find.text('Decision'), findsOneWidget);
+    await option('Daily review', 'Customise');
+    await shot(t, 'template_editor');
+    await t.enterText(find.byType(TextField).last, 'Japa done:\n\n- [ ] Read one chapter');
+    await t.pump();
+    await t.tap(find.byType(CloseButton));
+    await settle(t);
+    await t.tap(find.text('Keep editing'));
+    await settle(t);
+    await t.tap(find.text('Save'));
+    await settle(t);
+    expect(find.text('Daily review'), findsOneWidget, reason: 'the copy stands in its place');
+    await option('Daily review', 'Edit');
+    await t.tap(find.byType(CloseButton));
+    await settle(t);
+    await t.tap(find.text('Daily review'));
+    await until(t, () => h.store.notes.length == 1);
+    await settle(t);
+    final n = h.store.notes.single;
+    expect([n.title.startsWith('Daily review '), n.body, n.tasks.single.text], [true, 'Japa done:', 'Read one chapter']);
+    await shot(t, 'ready_note');
+  });
+
   testWidgets('calendar: any day’s notes, dues and habits', (t) async {
     final now = DateTime.now(), later = DateTime(now.year, now.month + 1, 10, 11);
     await open(t, seed: () async {
